@@ -11,3 +11,4 @@ venv/
 *.tbox
 *.gguf
 examples/*
+tmp/*
