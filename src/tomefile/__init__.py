@@ -1,3 +1,3 @@
-"""Build a knowledge file once. Hand someone the file."""
+"""Local RAG as a single file."""
 
 __version__ = "0.1.0"
