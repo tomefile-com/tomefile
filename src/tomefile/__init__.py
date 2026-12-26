@@ -1,3 +1,3 @@
-"""Local RAG as a single file."""
+"""Local RAG."""
 
 __version__ = "0.1.0"

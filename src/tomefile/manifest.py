@@ -68,6 +68,17 @@ def require_id(value: str, field: str) -> str:
     return value
 
 
+def require_system_prompt(value: str, task: str) -> str:
+    if "{context}" not in value or "{query}" not in value:
+        raise tome_error(
+            task,
+            "--system-prompt must contain {context} and {query}",
+            "a prompt template with both {context} and {query}",
+            "the gateway fills those two placeholders with the retrieved chunks and the user question",
+        )
+    return value
+
+
 @dataclass
 class Manifest:
     type: str

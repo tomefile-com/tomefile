@@ -39,6 +39,7 @@ def build_sample(
     chunk_size: int = 500,
     chunk_overlap: int = 0,
     embed=fake_embed,
+    system_prompt: str | None = None,
 ) -> Path:
     source = root / "docs"
     source.mkdir()
@@ -66,6 +67,7 @@ def build_sample(
         chunk_size=chunk_size,
         chunk_overlap=chunk_overlap,
         redistribute_embed=redistribute_embed,
+        system_prompt=system_prompt,
         embed_model=embed_model,
         sign_key=key,
         cache_root=root / "cache",

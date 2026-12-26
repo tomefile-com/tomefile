@@ -5,7 +5,16 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
-from tomefile.archive import CHECKSUMS, SIGNATURE, checksum_document, read_archive, verify_checksums, write_archive
+from tomefile.archive import (
+    CHECKSUMS,
+    SIGNATURE,
+    CopiedMember,
+    MemberData,
+    checksum_document,
+    scan_archive,
+    verify_hashes,
+    write_archive,
+)
 from tomefile.chunking import Chunk, chunk_documents, discover_documents
 from tomefile.database import create_database, list_chunks
 from tomefile.errors import tome_error
@@ -91,7 +100,7 @@ def remove_knowledge(
     )
 
 
-def _open_tome(source: Path, config_root: Path, key: bytes | None) -> tuple[dict[str, bytes], Manifest]:
+def _open_tome(source: Path, config_root: Path, key: bytes | None) -> tuple[dict[str, MemberData], Manifest]:
     if source.suffix.lower() not in {".tome", ".tbox"}:
         raise tome_error(
             "change knowledge",
@@ -99,21 +108,31 @@ def _open_tome(source: Path, config_root: Path, key: bytes | None) -> tuple[dict
             "an existing .tome",
             "knowledge is stored inside the archive",
         )
-    _digest, members = read_archive(source)
-    checksums = verify_checksums(members)
-    if SIGNATURE in members:
+    _digest, hashes, loaded = scan_archive(source)
+    if CHECKSUMS not in loaded:
+        raise tome_error(
+            "change knowledge",
+            "checksums.sha256 is missing",
+            "a checksums.sha256 member that lists every other member",
+            "without checksums the file cannot be checked for damage",
+        )
+    checksums = verify_hashes(loaded[CHECKSUMS], hashes)
+    if SIGNATURE in loaded:
         for warning in verify_signature(
             checksums,
-            members[SIGNATURE],
+            loaded[SIGNATURE],
             config_root=config_root,
             require_trusted=False,
         ):
             print(f"warning: {warning}", file=sys.stderr)
-    manifest = parse_manifest(members["manifest.json"])
+    manifest = parse_manifest(loaded["manifest.json"])
     from tomefile.crypto import unlock_database
 
-    members = dict(members)
-    members["knowledge/vectors.db"] = unlock_database(members, key, encrypted=manifest.encrypted)
+    members: dict[str, MemberData] = {
+        name: CopiedMember(source, name) for name in hashes if name not in loaded
+    }
+    members.update(loaded)
+    members["knowledge/vectors.db"] = unlock_database(loaded, key, encrypted=manifest.encrypted)
     return members, manifest
 
 
@@ -146,15 +165,23 @@ def _read_knowledge(path: Path) -> list[tuple[str, str]]:
     )
 
 
-def _rows(members: dict[str, bytes]) -> list[tuple[int, str, int, int, str]]:
+def _rows(members: dict[str, MemberData]) -> list[tuple[int, str, int, int, str]]:
+    database = members["knowledge/vectors.db"]
+    if not isinstance(database, bytes):
+        raise tome_error(
+            "change knowledge",
+            "knowledge/vectors.db is missing",
+            "a plaintext knowledge database",
+            "add and remove rewrite the unlocked index",
+        )
     with tempfile.TemporaryDirectory() as temporary:
         db_path = Path(temporary) / "vectors.db"
-        db_path.write_bytes(members["knowledge/vectors.db"])
+        db_path.write_bytes(database)
         return list_chunks(db_path)
 
 
 def _rewrite(
-    members: dict[str, bytes],
+    members: dict[str, MemberData],
     manifest: Manifest,
     kept: list[tuple[int, str, int, int, str]],
     incoming: list[tuple[str, str]],
@@ -254,7 +281,7 @@ def _rewrite(
             },
             dimension=manifest.dimensions,
         )
-        outgoing = {
+        outgoing: dict[str, MemberData] = {
             name: data
             for name, data in members.items()
             if name not in {CHECKSUMS, SIGNATURE, "manifest.json", "knowledge/vectors.db", "knowledge/vectors.db.enc"}
@@ -271,7 +298,7 @@ def _rewrite(
                     "--key pointing at the company key file",
                     "the rewritten knowledge must be locked with the same key",
                 )
-            outgoing = lock_database(outgoing, key)
+            outgoing = lock_database(outgoing, key)  # type: ignore[assignment]
             outgoing["manifest.json"] = updated.dumps()
     if SIGNATURE in members and sign_key is None:
         print("warning: dropped the input signature", file=sys.stderr)

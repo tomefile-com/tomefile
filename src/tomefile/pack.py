@@ -3,9 +3,18 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from tomefile.archive import CHECKSUMS, SIGNATURE, checksum_document, read_archive, verify_checksums, write_archive
+from tomefile.archive import (
+    CHECKSUMS,
+    SIGNATURE,
+    CopiedMember,
+    MemberData,
+    checksum_document,
+    scan_archive,
+    verify_hashes,
+    write_archive,
+)
 from tomefile.errors import tome_error
-from tomefile.hashing import sha256_bytes
+from tomefile.hashing import sha256_file
 from tomefile.manifest import SHA_RE, LicenseGrant, Manifest, ModelRef, default_signer, parse_manifest
 from tomefile.models import cache_model_file, cached_model, remembered_name
 from tomefile.signing import sign_checksums, verify_signature
@@ -80,8 +89,15 @@ def pack_tome(
             "--rerank-candidates 1 or higher",
             "the reranker first scores this many vector hits",
         )
-    _, members = read_archive(source)
-    checksums = verify_checksums(members)
+    _, hashes, members = scan_archive(source)
+    if CHECKSUMS not in members:
+        raise tome_error(
+            "pack the .tome",
+            "checksums.sha256 is missing",
+            "a checksums.sha256 member that lists every other member",
+            "without checksums the file cannot be checked for damage",
+        )
+    checksums = verify_hashes(members[CHECKSUMS], hashes)
     if SIGNATURE in members:
         for warning in verify_signature(
             checksums,
@@ -106,20 +122,20 @@ def pack_tome(
 
     chat = manifest.chat
     chat_grant = manifest.chat_license
-    chat_bytes = None
+    chat_payload: MemberData | None = None
     if llm is not None:
         digest, filename, cached_chat = _resolve_model(llm, cache_root, "--llm")
         chat = "models/chat.gguf" if embed else ModelRef(digest, filename)
         chat_grant = LicenseGrant(chat_license or "", chat_commercial, redistributable, True)
-        chat_bytes = cached_chat.read_bytes() if embed else None
-    elif isinstance(chat, str):
-        chat_bytes = members.get(chat)
+        chat_payload = cached_chat if embed else None
+    elif isinstance(chat, str) and chat in hashes:
+        chat_payload = CopiedMember(source, chat)
 
     rerank = manifest.rerank
     rerank_grant = manifest.rerank_license
     packed_rerank_id = manifest.rerank_id
     packed_rerank_sha = manifest.rerank_sha256
-    rerank_bytes = None
+    rerank_payload: MemberData | None = None
     candidates = manifest.retrieve_candidates if rerank_candidates is None else rerank_candidates
     if reranker is not None:
         digest, filename, cached_rerank = _resolve_model(reranker, cache_root, "--reranker")
@@ -127,9 +143,9 @@ def pack_tome(
         rerank_grant = LicenseGrant(rerank_license or "", True, True, True)
         packed_rerank_id = rerank_id or ""
         packed_rerank_sha = digest
-        rerank_bytes = cached_rerank.read_bytes() if embed_reranker else None
-    elif isinstance(rerank, str):
-        rerank_bytes = members.get(rerank)
+        rerank_payload = cached_rerank if embed_reranker else None
+    elif isinstance(rerank, str) and rerank in hashes:
+        rerank_payload = CopiedMember(source, rerank)
 
     packed = Manifest(
         type="data_tome",
@@ -162,37 +178,45 @@ def pack_tome(
         metric=manifest.metric,
         encrypted=manifest.encrypted,
     )
-    outgoing: dict[str, bytes] = {
+    outgoing: dict[str, MemberData] = {
         "manifest.json": packed.dumps(),
         "knowledge/vectors.db": database,
     }
     if isinstance(manifest.embed, str):
-        outgoing[manifest.embed] = members[manifest.embed]
+        if manifest.embed not in hashes:
+            raise tome_error(
+                "pack the .tome",
+                f"{manifest.embed} is missing",
+                "the source archive to contain the embedded embedding model",
+                "pack keeps the embedder that built the file",
+            )
+        outgoing[manifest.embed] = CopiedMember(source, manifest.embed)
     if isinstance(chat, str):
-        if chat_bytes is None:
+        if chat_payload is None:
             raise tome_error(
             "pack the .tome",
             f"{chat} is missing",
             "the source archive to contain the embedded chat model",
             "the packed file cannot keep a chat path that is not in the ZIP",
         )
-        outgoing[chat] = chat_bytes
+        outgoing[chat] = chat_payload
     if isinstance(rerank, str):
-        if rerank_bytes is None:
+        if rerank_payload is None:
             raise tome_error(
             "pack the .tome",
             f"{rerank} is missing",
             "the source archive to contain the embedded reranker",
             "the packed file cannot keep a rerank path that is not in the ZIP",
         )
-        if packed_rerank_sha and sha256_bytes(rerank_bytes) != packed_rerank_sha:
+        rerank_digest = sha256_file(rerank_payload) if isinstance(rerank_payload, Path) else hashes.get(rerank, "")
+        if packed_rerank_sha and rerank_digest != packed_rerank_sha:
             raise tome_error(
             "pack the .tome",
             "models/rerank.gguf does not match rerank.sha256",
             "the embedded reranker bytes to match the manifest hash",
             "a mismatched reranker would score the wrong model",
         )
-        outgoing[rerank] = rerank_bytes
+        outgoing[rerank] = rerank_payload
     if manifest.encrypted:
         if key is None:
             raise tome_error(
@@ -201,7 +225,7 @@ def pack_tome(
                 "--key pointing at the company key file",
                 "pack must rewrite the locked knowledge with the same key",
             )
-        outgoing = lock_database(outgoing, key)
+        outgoing = lock_database(outgoing, key)  # type: ignore[assignment]
         outgoing["manifest.json"] = packed.dumps()
     document = checksum_document(outgoing)
     outgoing[CHECKSUMS] = document

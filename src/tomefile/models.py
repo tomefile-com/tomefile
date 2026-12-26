@@ -4,6 +4,7 @@ import os
 import shutil
 from pathlib import Path
 
+from tomefile.archive import copy_member
 from tomefile.errors import tome_error
 from tomefile.hashing import sha256_bytes, sha256_file
 
@@ -57,6 +58,42 @@ def cache_model_bytes(data: bytes, digest: str, filename: str, cache_root: Path)
 
         return dest
     dest.write_bytes(data)
+    return dest
+
+
+def cache_model_archive(
+    archive: Path,
+    member: str,
+    digest: str,
+    filename: str,
+    cache_root: Path,
+) -> Path:
+    dest = model_path(cache_root, digest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    _remember_name(cache_root, digest, filename)
+    if dest.exists():
+        if sha256_file(dest) != digest:
+            raise tome_error(
+                "use the model cache",
+                f"{dest} does not match {digest}",
+                "the cached GGUF to match its sha256 file name",
+                "a mismatched cache file would load the wrong weights",
+            )
+        return dest
+    temporary = dest.with_name(dest.name + ".tmp")
+    try:
+        written = copy_member(archive, member, temporary)
+        if written != digest:
+            raise tome_error(
+                "use the model cache",
+                f"{filename} does not match {digest}",
+                "the model bytes to match the declared sha256",
+                "a mismatched model would retrieve or answer with the wrong weights",
+            )
+        temporary.replace(dest)
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        raise
     return dest
 
 

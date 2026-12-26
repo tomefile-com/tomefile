@@ -5,7 +5,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from tomefile import __version__
-from tomefile.archive import CHECKSUMS, SIGNATURE, checksum_document, read_archive, write_archive
+from tomefile.archive import CHECKSUMS, SIGNATURE, checksum_document, scan_archive, write_archive
 from tomefile.chunking import Chunk, chunk_documents, discover_documents
 from tomefile.database import create_database
 from tomefile.errors import tome_error
@@ -13,6 +13,7 @@ from tomefile.hashing import sha256_file
 from tomefile.manifest import (
     CHUNK_OVERLAP,
     CHUNK_SIZE,
+    DEFAULT_PROMPT,
     RERANK_CANDIDATES,
     TOP_K,
     LicenseGrant,
@@ -22,6 +23,7 @@ from tomefile.manifest import (
     default_signer,
     parse_manifest,
     require_id,
+    require_system_prompt,
 )
 from tomefile.models import cache_model_file, cached_model
 from tomefile.signing import sign_checksums
@@ -39,7 +41,7 @@ def next_revision(output: Path, package_id: str, requested: int | None) -> int:
         return requested
     if not output.exists():
         return 1
-    _digest, members = read_archive(output)
+    _digest, _hashes, members = scan_archive(output, load={"manifest.json"})
     if "manifest.json" not in members:
         raise tome_error(
             "build the .tome",
@@ -87,6 +89,7 @@ def build_tome(
     key: bytes | None = None,
     trace: bool = False,
     batch_size: int = 0,
+    system_prompt: str | None = None,
 ) -> None:
     package_id = require_id(package_id, "id")
     if revision < 1:
@@ -124,6 +127,7 @@ def build_tome(
             "either drop --embed-model or allow embed redistribute",
             "a non-redistributable embedder stays a hash reference, not bytes in the archive",
         )
+    system_prompt = require_system_prompt(system_prompt or DEFAULT_PROMPT, "build the .tome")
     if top_k < 1:
         raise tome_error(
             "build the .tome",
@@ -213,6 +217,7 @@ def build_tome(
         chunk_overlap=chunk_overlap,
         retrieve_top_k=top_k,
         retrieve_candidates=RERANK_CANDIDATES,
+        system_prompt=system_prompt,
         query_prefix=query_prefix,
         passage_prefix=passage_prefix,
         encrypted=key is not None,

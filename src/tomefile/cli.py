@@ -259,6 +259,7 @@ def build(
     key: Path | None = typer.Option(None, "--key", exists=True, dir_okay=False),
     sign: Path | None = typer.Option(None, "--sign", exists=True, dir_okay=False),
     signer: str | None = typer.Option(None, "--signer"),
+    system_prompt: str | None = typer.Option(None, "--system-prompt"),
     debug: bool = typer.Option(False, "--debug"),
 ) -> None:
     """Chunk documents, embed them, and write a .tome archive. An empty input directory writes a model-only file."""
@@ -310,6 +311,7 @@ def build(
             batch_size=batch_size,
             key=None if key is None else load_key(key),
             trace=debug,
+            system_prompt=system_prompt,
         )
         if llm is not None or reranker is not None:
             pack_tome(
@@ -531,11 +533,19 @@ def serve(
     reranker: Path | None = typer.Option(None, "--reranker", exists=True, dir_okay=False),
     rerank_candidates: int | None = typer.Option(None, "--rerank-candidates"),
     key: Path | None = typer.Option(None, "--key", exists=True, dir_okay=False),
+    system_prompt: str | None = typer.Option(None, "--system-prompt"),
     debug: bool = typer.Option(False, "--debug"),
 ) -> None:
     """Serve a .tome on an OpenAI-compatible local port."""
     from tomefile.gateway import create_app
 
+    if system_prompt is not None:
+        try:
+            from tomefile.manifest import require_system_prompt
+
+            require_system_prompt(system_prompt, "serve the .tome")
+        except TomeError as exc:
+            _fail(exc)
     embed_server: LlamaServer | None = None
     chat_server: LlamaServer | None = None
     rerank_server: LlamaServer | None = None
@@ -560,6 +570,8 @@ def serve(
             prepared.manifest.retrieve_top_k = top_k
         if query_prefix is not None:
             prepared.manifest.query_prefix = query_prefix
+        if system_prompt is not None:
+            prepared.manifest.system_prompt = system_prompt
         if rerank_candidates is not None:
             if rerank_candidates < 1:
                 raise tome_error(

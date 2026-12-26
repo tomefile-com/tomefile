@@ -12,7 +12,7 @@ from pathlib import Path
 import httpx
 
 from tomefile.errors import UpstreamError, tome_error, upstream_error
-from tomefile.llama import find_llama
+from tomefile.llama import find_llama, llama_env
 
 
 def find_llama_server() -> list[str]:
@@ -74,7 +74,7 @@ class LlamaServer:
                 command.extend(["-t", str(self.threads)])
         handle = tempfile.NamedTemporaryFile(prefix="tomefile-llama-", suffix=".log", delete=False)
         self._log = Path(handle.name)
-        self._process = subprocess.Popen(command, stdout=handle, stderr=subprocess.STDOUT)
+        self._process = subprocess.Popen(command, stdout=handle, stderr=subprocess.STDOUT, env=llama_env(command))
         handle.close()
         try:
             _wait_healthy(self.base_url, self._process, self._log)

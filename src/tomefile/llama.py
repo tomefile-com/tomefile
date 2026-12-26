@@ -54,8 +54,11 @@ def doctor() -> tuple[str, int]:
         return "\n".join(lines), 1
     lines.append(f"llama.cpp: {' '.join(command)}")
     version = _version(command)
-    if version:
-        lines.append(f"version: {version}")
+    if not version:
+        lines.append("llama.cpp: found but did not run")
+        lines.append(f"install: {INSTALL_HINT} --force")
+        return "\n".join(lines), 1
+    lines.append(f"version: {version}")
     return "\n".join(lines), 0
 
 
@@ -65,7 +68,7 @@ def install_llama(*, cuda: bool = False, force: bool = False) -> Path:
             command = find_llama()
         except Exception:
             command = []
-        if command:
+        if command and _version(command):
             print(f"already installed: {' '.join(command)}", file=sys.stderr)
             return Path(command[0])
     _require_build_tools()
@@ -86,12 +89,18 @@ def install_llama(*, cuda: bool = False, force: bool = False) -> Path:
     dest_dir = cache_bin()
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest = dest_dir / "llama-server"
-    shutil.copy2(built, dest)
+    _install_runtime(built, dest_dir)
     dest.chmod(0o755)
     version = _version([str(dest)])
+    if not version:
+        raise tome_error(
+            "install llama.cpp",
+            f"{dest} was copied but did not run",
+            "llama-server --version to succeed after install",
+            "the installed binary needs its shared libraries beside it in ~/.cache/tomefile/bin",
+        )
     print(f"installed {dest}", file=sys.stderr)
-    if version:
-        print(version, file=sys.stderr)
+    print(version, file=sys.stderr)
     return dest
 
 
@@ -135,6 +144,45 @@ def _sqlite_vec_status() -> str:
     return str(version)
 
 
+def llama_env(command: list[str] | None = None) -> dict[str, str]:
+    env = os.environ.copy()
+    binary = Path((command or find_llama())[0]).resolve()
+    lib_dir = str(binary.parent)
+    for key in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):
+        current = env.get(key, "")
+        env[key] = lib_dir if not current else f"{lib_dir}{os.pathsep}{current}"
+    return env
+
+
+def _install_runtime(built: Path, dest_dir: Path) -> None:
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    for stale in dest_dir.iterdir():
+        if stale.name == "llama-server" or _runtime_library(stale):
+            stale.unlink()
+    shutil.copy2(built, dest_dir / "llama-server")
+    for item in built.parent.iterdir():
+        if item.name == built.name or not _runtime_library(item):
+            continue
+        target = dest_dir / item.name
+        if item.is_symlink():
+            target.symlink_to(os.readlink(item))
+        else:
+            shutil.copy2(item, target)
+
+
+def _runtime_library(path: Path) -> bool:
+    name = path.name
+    return (
+        path.is_file() or path.is_symlink()
+    ) and (
+        name.endswith(".dylib")
+        or name.endswith(".dll")
+        or name.endswith(".so")
+        or ".so." in name
+        or ".dylib." in name
+    )
+
+
 def _version(command: list[str]) -> str:
     try:
         result = subprocess.run(
@@ -143,8 +191,11 @@ def _version(command: list[str]) -> str:
             capture_output=True,
             text=True,
             timeout=10,
+            env=llama_env(command),
         )
     except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if result.returncode != 0:
         return ""
     text = (result.stdout or result.stderr).strip()
     if not text:

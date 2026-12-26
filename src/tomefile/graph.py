@@ -9,9 +9,11 @@ from tomefile.archive import (
     CHECKSUMS,
     EXCLUDED,
     SIGNATURE,
+    CopiedMember,
+    MemberData,
     checksum_document,
-    read_archive,
-    verify_checksums,
+    scan_archive,
+    verify_hashes,
     write_archive,
 )
 from tomefile.database import replace_graph
@@ -35,8 +37,15 @@ def install_graph(source: Path, graph_file: Path, output: Path, config_root: Pat
             "graph writes one archive",
         )
     nodes, edges = load_graph(graph_file)
-    _, members = read_archive(source)
-    checksums = verify_checksums(members)
+    _, hashes, members = scan_archive(source)
+    if CHECKSUMS not in members:
+        raise tome_error(
+            "install the graph",
+            "checksums.sha256 is missing",
+            "a checksums.sha256 member that lists every other member",
+            "without checksums the file cannot be checked for damage",
+        )
+    checksums = verify_hashes(members[CHECKSUMS], hashes)
     if SIGNATURE in members:
         for warning in verify_signature(
             checksums,
@@ -55,11 +64,12 @@ def install_graph(source: Path, graph_file: Path, output: Path, config_root: Pat
         database_path = Path(temporary) / "vectors.db"
         database_path.write_bytes(database)
         replace_graph(database_path, nodes, edges)
-        payload = {
-            name: data
-            for name, data in members.items()
-            if name not in EXCLUDED and name not in {"knowledge/vectors.db", "knowledge/vectors.db.enc"}
+        payload: dict[str, MemberData] = {
+            name: CopiedMember(source, name)
+            for name in hashes
+            if name not in EXCLUDED and name not in {"knowledge/vectors.db", "knowledge/vectors.db.enc", "manifest.json"}
         }
+        payload["manifest.json"] = members["manifest.json"]
         payload["knowledge/vectors.db"] = database_path.read_bytes()
         if manifest.encrypted:
             if key is None:
@@ -69,7 +79,7 @@ def install_graph(source: Path, graph_file: Path, output: Path, config_root: Pat
                     "--key pointing at the company key file",
                     "graph tables live inside the locked knowledge database",
                 )
-            payload = lock_database(payload, key)
+            payload = lock_database(payload, key)  # type: ignore[assignment]
     payload[CHECKSUMS] = checksum_document(payload)
     write_archive(output, payload)
 

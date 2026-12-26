@@ -4,7 +4,7 @@ from typer.testing import CliRunner
 
 from tomefile.cli import app
 from tomefile.errors import TomeError
-from tomefile.llama import doctor, find_llama, install_llama
+from tomefile.llama import _install_runtime, doctor, find_llama, install_llama, llama_env
 
 
 def test_find_llama_prefers_llama_server(tmp_path: Path, monkeypatch) -> None:
@@ -81,3 +81,26 @@ def test_install_llama_stops_when_build_tools_are_missing(tmp_path: Path, monkey
         raise AssertionError("expected missing build tools")
     assert "git" in text
     assert "cmake" in text
+
+
+def test_install_runtime_copies_shared_libraries(tmp_path: Path) -> None:
+    built_dir = tmp_path / "build" / "bin"
+    built_dir.mkdir(parents=True)
+    built = built_dir / "llama-server"
+    built.write_text("#!/bin/sh\necho version: test\n", encoding="utf-8")
+    built.chmod(0o755)
+    library = built_dir / "libllama.so"
+    library.write_bytes(b"lib")
+    versioned = built_dir / "libggml.so.1"
+    versioned.write_bytes(b"ggml")
+    dest = tmp_path / "cache-bin"
+    dest.mkdir()
+    (dest / "libold.so").write_bytes(b"stale")
+    _install_runtime(built, dest)
+    assert (dest / "llama-server").is_file()
+    assert (dest / "libllama.so").read_bytes() == b"lib"
+    assert (dest / "libggml.so.1").read_bytes() == b"ggml"
+    assert not (dest / "libold.so").exists()
+    env = llama_env([str(dest / "llama-server")])
+    assert str(dest) in env["LD_LIBRARY_PATH"]
+    assert str(dest) in env["DYLD_LIBRARY_PATH"]

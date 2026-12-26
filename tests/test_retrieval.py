@@ -59,6 +59,19 @@ def test_top_k_must_be_positive(tmp_path: Path) -> None:
         build_sample(tmp_path, top_k=0)
 
 
+def test_build_stores_system_prompt(tmp_path: Path) -> None:
+    prompt = "Контекст:\n{context}\n\nПитай: {query}"
+    tome = build_sample(tmp_path, system_prompt=prompt)
+    _digest, members = read_archive(tome)
+    manifest = parse_manifest(members["manifest.json"])
+    assert manifest.system_prompt == prompt
+
+
+def test_build_rejects_system_prompt_without_placeholders(tmp_path: Path) -> None:
+    with pytest.raises(TomeError, match="--system-prompt"):
+        build_sample(tmp_path, system_prompt="answer from memory")
+
+
 def test_gateway_embeds_the_query_prefix(tmp_path: Path) -> None:
     tome = build_sample(
         tmp_path,
@@ -273,11 +286,20 @@ def test_cli_build_help_lists_retrieval_flags() -> None:
     assert "--chunk-overlap" in result.stdout
     assert "--llm" in result.stdout
     assert "--reranker" in result.stdout
+    assert "--system-prompt" in result.stdout
     serve = CliRunner().invoke(app, ["serve", "--help"])
     assert serve.exit_code == 0
     assert "--top-k" in serve.stdout
     assert "--query-prefix" in serve.stdout
     assert "--reranker" in serve.stdout
+    assert "--system-prompt" in serve.stdout
+
+
+def test_cli_serve_rejects_system_prompt_without_placeholders(tmp_path: Path) -> None:
+    tome = build_sample(tmp_path)
+    result = CliRunner().invoke(app, ["serve", str(tome), "--system-prompt", "answer from memory"])
+    assert result.exit_code == 1
+    assert "--system-prompt must contain {context} and {query}" in result.stderr
 
 
 def test_rewritten_manifest_without_prefixes_still_opens(tmp_path: Path) -> None:

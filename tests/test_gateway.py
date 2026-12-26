@@ -71,6 +71,37 @@ def test_missing_user_message_is_400(tmp_path: Path) -> None:
     assert response.json()["error"]["type"] == "invalid_request_error"
 
 
+def test_custom_system_prompt_is_filled(tmp_path: Path) -> None:
+    tome = build_sample(tmp_path, text="alpha knowledge about leave.")
+    prepared = prepare(
+        tome,
+        cache_root=tmp_path / "cache",
+        config_root=tmp_path / "config",
+        require_signature=False,
+        llm=None,
+        require_chat=False,
+    )
+    prepared.manifest.system_prompt = "Контекст:\n{context}\n\nПитай: {query}"
+    seen: list[list[dict[str, str]]] = []
+
+    def complete(messages: list[dict[str, str]], temperature: float | None) -> str:
+        seen.append(messages)
+        return "ok"
+
+    def stream(messages: list[dict[str, str]], temperature: float | None):
+        yield "ok"
+
+    client = TestClient(create_app(prepared.manifest, prepared.db_path, fake_embed, complete, stream))
+    response = client.post(
+        "/v1/chat/completions",
+        json={"messages": [{"role": "user", "content": "alpha knowledge about leave."}]},
+    )
+    assert response.status_code == 200
+    assert seen[0][0]["content"].startswith("Контекст:")
+    assert "alpha knowledge about leave." in seen[0][0]["content"]
+    assert "Питай: alpha knowledge about leave." in seen[0][0]["content"]
+
+
 def test_stream_includes_sources_and_done(tmp_path: Path) -> None:
     client, _seen = _app(tmp_path)
     response = client.post(

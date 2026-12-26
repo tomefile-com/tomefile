@@ -1,7 +1,7 @@
 [project]
 name = "tomefile"
 dynamic = ["version"]
-description = "Local RAG as a single file"
+description = "Local RAG"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

@@ -91,11 +91,11 @@ def decrypt_bytes(key: bytes, blob: bytes) -> bytes:
         ) from exc
 
 
-def lock_database(members: dict[str, bytes], key: bytes | None) -> dict[str, bytes]:
+def lock_database(members: dict[str, object], key: bytes | None) -> dict[str, object]:
     locked = dict(members)
     plaintext = locked.pop(PLAIN_DB, None)
     locked.pop(LOCKED_DB, None)
-    if plaintext is None:
+    if not isinstance(plaintext, bytes):
         raise tome_error(
             "encrypt the knowledge",
             "knowledge/vectors.db is missing",

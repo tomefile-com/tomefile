@@ -4,12 +4,12 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from tomefile.archive import SIGNATURE, read_archive, verify_checksums
+from tomefile.archive import SIGNATURE, scan_archive, verify_hashes
 from tomefile.database import read_meta
 from tomefile.errors import tome_error
-from tomefile.hashing import sha256_bytes, sha256_file
+from tomefile.hashing import sha256_file
 from tomefile.manifest import Manifest, ModelRef, assert_meta, parse_manifest
-from tomefile.models import cache_model_bytes, cache_model_file, cached_model
+from tomefile.models import cache_model_archive, cache_model_file, cached_model
 from tomefile.signing import verify_signature
 
 
@@ -42,16 +42,30 @@ def prepare(
             "a path ending in .tome",
             "this reader opens tomefile archives only",
         )
-    archive_sha, members = read_archive(path)
-    checksums = verify_checksums(members)
+    archive_sha, hashes, members = scan_archive(path)
+    if "checksums.sha256" not in members:
+        raise tome_error(
+            "open the .tome",
+            "checksums.sha256 is missing",
+            "a checksums.sha256 member that lists every other member",
+            "without checksums the file cannot be checked for damage",
+        )
+    checksums = verify_hashes(members["checksums.sha256"], hashes)
     _check_signature(members, checksums, config_root, require_signature)
+    if "manifest.json" not in members:
+        raise tome_error(
+            "open the .tome",
+            "manifest.json is missing",
+            "manifest.json, checksums.sha256, and the knowledge database in the archive",
+            "serve and inspect need those members",
+        )
     manifest = parse_manifest(members["manifest.json"])
-    _check_embedded_embed(manifest, members)
+    _check_embedded_embed(manifest, hashes)
     db_path = _extract(members, cache_root / archive_sha, manifest, key)
-    embed_path = _resolve_embed(manifest, members, cache_root)
+    embed_path = _resolve_embed(path, manifest, hashes, cache_root)
     assert_meta(manifest, read_meta(db_path), sha256_file(embed_path))
-    chat_path = _resolve_chat(manifest, members, cache_root, llm) if require_chat else None
-    rerank_path = _resolve_rerank(manifest, members, cache_root, reranker)
+    chat_path = _resolve_chat(path, manifest, hashes, cache_root, llm) if require_chat else None
+    rerank_path = _resolve_rerank(path, manifest, hashes, cache_root, reranker)
     return Prepared(manifest, db_path, embed_path, chat_path, rerank_path, archive_sha)
 
 
@@ -80,18 +94,18 @@ def _check_signature(
         print(f"warning: {warning}", file=sys.stderr)
 
 
-def _check_embedded_embed(manifest: Manifest, members: dict[str, bytes]) -> None:
+def _check_embedded_embed(manifest: Manifest, hashes: dict[str, str]) -> None:
     if not isinstance(manifest.embed, str):
         return
-    member = members.get(manifest.embed)
-    if member is None:
+    digest = hashes.get(manifest.embed)
+    if digest is None:
         raise tome_error(
             "open the .tome",
             f"{manifest.embed} is missing",
             "the archive to contain the embedded embedding model",
             "serve cannot embed queries without those weights",
         )
-    if sha256_bytes(member) != manifest.embedding_sha256:
+    if digest != manifest.embedding_sha256:
         raise tome_error(
             "open the .tome",
             "models/embed.gguf does not match embedding.sha256",
@@ -124,7 +138,7 @@ def _extract(members: dict[str, bytes], dest: Path, manifest: Manifest, key: byt
     return dest / "knowledge" / "vectors.db"
 
 
-def _resolve_embed(manifest: Manifest, members: dict[str, bytes], cache_root: Path) -> Path:
+def _resolve_embed(archive: Path, manifest: Manifest, hashes: dict[str, str], cache_root: Path) -> Path:
     if isinstance(manifest.embed, ModelRef):
         cached = cached_model(cache_root, manifest.embed.sha256)
         if cached is None:
@@ -135,8 +149,16 @@ def _resolve_embed(manifest: Manifest, members: dict[str, bytes], cache_root: Pa
                 "this file references the embedder by hash and does not contain the weights",
             )
         return cached
-    return cache_model_bytes(
-        members[manifest.embed],
+    if manifest.embed not in hashes:
+        raise tome_error(
+            "open the .tome",
+            f"{manifest.embed} is missing",
+            "the archive to contain the embedded embedding model",
+            "serve cannot embed queries without those weights",
+        )
+    return cache_model_archive(
+        archive,
+        manifest.embed,
         manifest.embedding_sha256,
         Path(manifest.embed).name,
         cache_root,
@@ -144,8 +166,9 @@ def _resolve_embed(manifest: Manifest, members: dict[str, bytes], cache_root: Pa
 
 
 def _resolve_chat(
+    archive: Path,
     manifest: Manifest,
-    members: dict[str, bytes],
+    hashes: dict[str, str],
     cache_root: Path,
     llm: Path | None,
 ) -> Path:
@@ -159,7 +182,7 @@ def _resolve_chat(
         )
         _, cached = cache_model_file(llm, cache_root)
         return cached
-    expected = _chat_sha(manifest, members)
+    expected = _chat_sha(manifest, hashes)
     if llm is not None:
         digest, cached = cache_model_file(llm, cache_root)
         if digest != expected:
@@ -181,12 +204,13 @@ def _resolve_chat(
             )
         return cached
     assert isinstance(manifest.chat, str)
-    return cache_model_bytes(members[manifest.chat], expected, Path(manifest.chat).name, cache_root)
+    return cache_model_archive(archive, manifest.chat, expected, Path(manifest.chat).name, cache_root)
 
 
 def _resolve_rerank(
+    archive: Path,
     manifest: Manifest,
-    members: dict[str, bytes],
+    hashes: dict[str, str],
     cache_root: Path,
     reranker: Path | None,
 ) -> Path | None:
@@ -216,37 +240,42 @@ def _resolve_rerank(
                 "this file references the reranker by hash and does not contain the weights",
             )
         return cached
-    member = members.get(manifest.rerank)
-    if member is None:
+    if manifest.rerank not in hashes:
         raise tome_error(
             "serve the .tome",
             f"{manifest.rerank} is missing",
             "the archive to contain the embedded reranker",
             "serve cannot rerank without those weights",
         )
-    if sha256_bytes(member) != expected:
+    if hashes[manifest.rerank] != expected:
         raise tome_error(
             "serve the .tome",
             "models/rerank.gguf does not match rerank.sha256",
             "the embedded reranker bytes to match the manifest hash",
             "a mismatched reranker would score the wrong model",
         )
-    return cache_model_bytes(member, expected, Path(manifest.rerank).name, cache_root)
+    return cache_model_archive(
+        archive,
+        manifest.rerank,
+        expected,
+        Path(manifest.rerank).name,
+        cache_root,
+    )
 
 
-def _chat_sha(manifest: Manifest, members: dict[str, bytes]) -> str:
+def _chat_sha(manifest: Manifest, hashes: dict[str, str]) -> str:
     if isinstance(manifest.chat, ModelRef):
         return manifest.chat.sha256
     if isinstance(manifest.chat, str):
-        member = members.get(manifest.chat)
-        if member is None:
+        digest = hashes.get(manifest.chat)
+        if digest is None:
             raise tome_error(
             "serve the .tome",
             f"{manifest.chat} is missing",
             "the archive to contain the embedded chat model",
             "serve cannot answer without those weights",
         )
-        return sha256_bytes(member)
+        return digest
     raise tome_error(
             "serve the .tome",
             "models.chat is missing",
