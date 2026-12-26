@@ -141,7 +141,7 @@ def test_signature_round_trip_and_tamper(tmp_path: Path) -> None:
         config_root=config,
         require_signature=True,
         llm=None,
-        engine="ollama",
+        require_chat=False,
     )
     assert prepared.manifest.revision == 4
     tampered = tmp_path / "tampered.tome"
@@ -155,7 +155,7 @@ def test_signature_round_trip_and_tamper(tmp_path: Path) -> None:
             config_root=config,
             require_signature=True,
             llm=None,
-            engine="ollama",
+            require_chat=False,
         )
 
 
@@ -210,7 +210,7 @@ def test_pack_references_chat_model_unless_embed_is_allowed(tmp_path: Path) -> N
         config_root=tmp_path / "config",
         require_signature=False,
         llm=None,
-        engine="internal",
+        require_chat=True,
     )
     assert prepared.chat_path is not None
     assert prepared.chat_path.read_bytes() == b"chat-weights"
@@ -221,7 +221,7 @@ def test_pack_references_chat_model_unless_embed_is_allowed(tmp_path: Path) -> N
             config_root=tmp_path / "config",
             require_signature=False,
             llm=None,
-            engine="internal",
+            require_chat=True,
         )
 
 

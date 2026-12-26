@@ -21,7 +21,7 @@ def test_new_database_has_empty_graph_tables(tmp_path: Path) -> None:
         config_root=tmp_path / "config",
         require_signature=False,
         llm=None,
-        engine="ollama",
+        require_chat=False,
     )
     assert has_graph(prepared.db_path)
     rows, used = retrieve(prepared.db_path, fake_embed("alpha"), 1, use_graph=True)
@@ -69,7 +69,7 @@ def test_one_hop_adds_the_linked_chunk_only_when_enabled(tmp_path: Path) -> None
         config_root=tmp_path / "config",
         require_signature=False,
         llm=None,
-        engine="ollama",
+        require_chat=False,
     )
     vector = fake_embed("alpha")
     plain, used = retrieve(prepared.db_path, vector, 1, use_graph=False)
@@ -121,7 +121,7 @@ def test_gateway_leaves_graph_off_unless_asked(tmp_path: Path) -> None:
         config_root=tmp_path / "config",
         require_signature=False,
         llm=None,
-        engine="ollama",
+        require_chat=False,
     )
     prepared.manifest.retrieve_top_k = 1
 

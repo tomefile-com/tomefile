@@ -70,7 +70,6 @@ def serve_ready(
     rerank: bool,
     candidates: int,
     graph: bool,
-    engine: str,
 ) -> None:
     banner("serve --debug")
     field("file", file)
@@ -80,7 +79,6 @@ def serve_ready(
     field("top_k", top_k)
     field("reranker", f"on  candidates {candidates}" if rerank else "off")
     field("graph", "on" if graph else "off")
-    field("engine", engine)
     emit("  traces go to stderr, one block per request")
 
 

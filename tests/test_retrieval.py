@@ -72,7 +72,7 @@ def test_gateway_embeds_the_query_prefix(tmp_path: Path) -> None:
         config_root=tmp_path / "config",
         require_signature=False,
         llm=None,
-        engine="ollama",
+        require_chat=False,
     )
     seen: list[str] = []
 
@@ -162,7 +162,7 @@ def test_gateway_reranks_before_answering(tmp_path: Path) -> None:
         config_root=tmp_path / "config",
         require_signature=False,
         llm=None,
-        engine="ollama",
+        require_chat=False,
     )
     prepared.manifest.retrieve_candidates = 2
 
@@ -219,7 +219,7 @@ def test_pack_can_add_a_reranker(tmp_path: Path) -> None:
         config_root=tmp_path / "config",
         require_signature=False,
         llm=None,
-        engine="ollama",
+        require_chat=False,
     )
     assert prepared.rerank_path is not None
     assert prepared.rerank_path.read_bytes() == b"rerank-weights"
@@ -255,7 +255,7 @@ def test_pack_in_place_makes_a_self_contained_tome(tmp_path: Path) -> None:
         config_root=tmp_path / "config",
         require_signature=False,
         llm=None,
-        engine="internal",
+        require_chat=True,
     )
     assert prepared.chat_path is not None
     assert prepared.rerank_path is not None
@@ -300,7 +300,7 @@ def test_rewritten_manifest_without_prefixes_still_opens(tmp_path: Path) -> None
         config_root=tmp_path / "config",
         require_signature=False,
         llm=None,
-        engine="ollama",
+        require_chat=False,
     )
     assert prepared.manifest.query_prefix == ""
     assert prepared.manifest.passage_prefix == ""

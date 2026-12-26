@@ -30,17 +30,10 @@ def prepare(
     config_root: Path,
     require_signature: bool,
     llm: Path | None,
-    engine: str,
+    require_chat: bool = True,
     reranker: Path | None = None,
     key: bytes | None = None,
 ) -> Prepared:
-    if engine not in {"internal", "ollama"}:
-        raise tome_error(
-            "open the .tome",
-            "--engine must be internal or ollama",
-            "--engine internal or --engine ollama",
-            "serve supports only those two chat backends",
-        )
     suffix = path.suffix.lower()
     if suffix not in {".tome", ".tbox"}:
         raise tome_error(
@@ -57,16 +50,7 @@ def prepare(
     db_path = _extract(members, cache_root / archive_sha, manifest, key)
     embed_path = _resolve_embed(manifest, members, cache_root)
     assert_meta(manifest, read_meta(db_path), sha256_file(embed_path))
-    chat_path = None
-    if engine == "internal":
-        chat_path = _resolve_chat(manifest, members, cache_root, llm)
-    elif llm is not None:
-        raise tome_error(
-            "open the .tome",
-            "--llm cannot be combined with --engine ollama",
-            "either --llm with the internal engine, or --engine ollama with --ollama-model",
-            "Ollama already provides the chat model",
-        )
+    chat_path = _resolve_chat(manifest, members, cache_root, llm) if require_chat else None
     rerank_path = _resolve_rerank(manifest, members, cache_root, reranker)
     return Prepared(manifest, db_path, embed_path, chat_path, rerank_path, archive_sha)
 

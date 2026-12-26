@@ -71,7 +71,7 @@ def test_gateway_debug_prints_vector_hits_and_rerank(tmp_path: Path, capsys) -> 
         config_root=tmp_path / "config",
         require_signature=False,
         llm=None,
-        engine="ollama",
+        require_chat=False,
     )
     prepared.manifest.retrieve_candidates = 2
 
@@ -124,7 +124,7 @@ def test_gateway_without_debug_is_quiet(tmp_path: Path, capsys) -> None:
         config_root=tmp_path / "config",
         require_signature=False,
         llm=None,
-        engine="ollama",
+        require_chat=False,
     )
 
     def complete(messages: list[dict[str, str]], temperature: float | None) -> str:

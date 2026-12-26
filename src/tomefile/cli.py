@@ -10,7 +10,7 @@ from tomefile import __version__
 from tomefile.crypto import load_key, write_key
 from tomefile.errors import TomeError, tome_error
 from tomefile.opening import prepare
-from tomefile.runtime import HttpUpstream, LlamaServer, check_ollama, choose_port
+from tomefile.runtime import HttpUpstream, LlamaServer, choose_port
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, pretty_exceptions_enable=False)
 
@@ -457,7 +457,7 @@ def _change_knowledge(
             config_root=_config_root(),
             require_signature=False,
             llm=None,
-            engine="ollama",
+            require_chat=False,
             key=None if key is None else load_key(key),
         )
         embed_server = LlamaServer(prepared.embed_path, embeddings=True)
@@ -521,8 +521,6 @@ def inspect(
 def serve(
     file: Path = typer.Argument(..., exists=True, dir_okay=False),
     llm: Path | None = typer.Option(None, "--llm", exists=True, dir_okay=False),
-    engine: str = typer.Option("internal", "--engine"),
-    ollama_model: str | None = typer.Option(None, "--ollama-model"),
     port: int | None = typer.Option(None, "--port"),
     gpu_layers: int | None = typer.Option(None, "--gpu-layers", "-ngl"),
     threads: int | None = typer.Option(None, "--threads", "-t"),
@@ -548,7 +546,6 @@ def serve(
             config_root=_config_root(),
             require_signature=require_signature,
             llm=llm,
-            engine=engine,
             reranker=reranker,
             key=None if key is None else load_key(key),
         )
@@ -586,36 +583,18 @@ def serve(
             rerank_server = LlamaServer(prepared.rerank_path, embeddings=False, rerank=True)
             rerank_server.start()
             rerank_fn = rerank_server.rerank_documents
-        if engine == "ollama":
-            if not ollama_model:
-                raise tome_error(
-                    "serve the .tome",
-                    "--ollama-model is required when --engine is ollama",
-                    "--ollama-model naming a model already pulled in Ollama",
-                    "Ollama needs the model tag to answer",
-                )
-            check_ollama()
-            upstream = HttpUpstream("http://127.0.0.1:11434/v1/chat/completions", ollama_model)
-        else:
-            if ollama_model:
-                raise tome_error(
-                    "serve the .tome",
-                    "--ollama-model is only used with --engine ollama",
-                    "either drop --ollama-model or set --engine ollama",
-                    "the internal engine loads a GGUF, not an Ollama tag",
-                )
-            assert prepared.chat_path is not None
-            chat_server = LlamaServer(
-                prepared.chat_path,
-                embeddings=False,
-                ngl=gpu_layers,
-                threads=threads,
-            )
-            chat_server.start()
-            upstream = HttpUpstream(
-                f"{chat_server.base_url}/v1/chat/completions",
-                prepared.manifest.name,
-            )
+        assert prepared.chat_path is not None
+        chat_server = LlamaServer(
+            prepared.chat_path,
+            embeddings=False,
+            ngl=gpu_layers,
+            threads=threads,
+        )
+        chat_server.start()
+        upstream = HttpUpstream(
+            f"{chat_server.base_url}/v1/chat/completions",
+            prepared.manifest.name,
+        )
         if graph:
             from tomefile.database import has_graph
 
@@ -638,7 +617,6 @@ def serve(
                 rerank=rerank_fn is not None,
                 candidates=prepared.manifest.retrieve_candidates,
                 graph=graph,
-                engine=engine,
             )
         gateway = create_app(
             prepared.manifest,

@@ -77,7 +77,7 @@ def test_encrypted_tome_needs_the_right_key(tmp_path: Path) -> None:
             config_root=tmp_path / "config",
             require_signature=False,
             llm=None,
-            engine="ollama",
+            require_chat=False,
         )
     other = tmp_path / "other.key"
     write_key(other)
@@ -88,7 +88,7 @@ def test_encrypted_tome_needs_the_right_key(tmp_path: Path) -> None:
             config_root=tmp_path / "config",
             require_signature=False,
             llm=None,
-            engine="ollama",
+            require_chat=False,
             key=load_key(other),
         )
     prepared = prepare(
@@ -97,7 +97,7 @@ def test_encrypted_tome_needs_the_right_key(tmp_path: Path) -> None:
         config_root=tmp_path / "config",
         require_signature=False,
         llm=None,
-        engine="ollama",
+        require_chat=False,
         key=key,
     )
     rows = search(prepared.db_path, fake_embed("alpha knowledge about leave."), 1)

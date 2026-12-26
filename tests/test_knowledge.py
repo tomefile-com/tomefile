@@ -62,7 +62,7 @@ def test_empty_tome_answers_without_retrieval(tmp_path: Path) -> None:
         config_root=tmp_path / "config",
         require_signature=False,
         llm=None,
-        engine="ollama",
+        require_chat=False,
     )
 
     def embed(_text: str) -> list[float]:

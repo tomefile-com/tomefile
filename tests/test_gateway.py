@@ -15,7 +15,7 @@ def _app(tmp_path: Path):
         config_root=tmp_path / "config",
         require_signature=False,
         llm=None,
-        engine="ollama",
+        require_chat=False,
     )
     seen: list[list[dict[str, str]]] = []
 

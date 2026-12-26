@@ -244,25 +244,6 @@ def _rerank_hit(row: object) -> tuple[int, float | None]:
     return index, float(raw)
 
 
-def check_ollama() -> None:
-    try:
-        response = httpx.get("http://127.0.0.1:11434/v1/models", timeout=5, trust_env=False)
-    except httpx.HTTPError as exc:
-        raise tome_error(
-            "serve with Ollama",
-            f"Ollama is not answering on 127.0.0.1:11434: {exc}",
-            "Ollama running locally on port 11434",
-            "--engine ollama sends the chat request to that server",
-        ) from exc
-    if response.status_code >= 400:
-        raise tome_error(
-            "serve with Ollama",
-            f"Ollama is not answering on 127.0.0.1:11434: HTTP {response.status_code}",
-            "Ollama running locally and returning model list successfully",
-            "--engine ollama sends the chat request to that server",
-        )
-
-
 class HttpUpstream:
     def __init__(self, url: str, model: str) -> None:
         self.url = url
@@ -280,7 +261,7 @@ class HttpUpstream:
             raise upstream_error(
             "answer the chat request",
             f"chat backend is unavailable: {exc}",
-            "the chat worker or Ollama to accept the request",
+            "the chat worker to accept the request",
             "the retrieved chunks cannot be turned into an answer",
         ) from exc
         if response.status_code >= 400:
@@ -326,7 +307,7 @@ class HttpUpstream:
             raise upstream_error(
             "answer the chat request",
             f"chat backend is unavailable: {exc}",
-            "the chat worker or Ollama to accept the request",
+            "the chat worker to accept the request",
             "the retrieved chunks cannot be turned into an answer",
         ) from exc
 
