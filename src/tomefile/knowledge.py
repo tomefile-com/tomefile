@@ -24,6 +24,7 @@ def add_knowledge(
     config_root: Path,
     key: bytes | None = None,
     trace: bool = False,
+    batch_size: int = 0,
 ) -> int:
     members, manifest = _open_tome(source, config_root, key)
     incoming = _read_knowledge(knowledge)
@@ -47,6 +48,7 @@ def add_knowledge(
         task="add knowledge",
         key=key,
         trace=trace,
+        batch_size=batch_size,
     )
 
 
@@ -61,6 +63,7 @@ def remove_knowledge(
     config_root: Path,
     key: bytes | None = None,
     trace: bool = False,
+    batch_size: int = 0,
 ) -> int:
     members, manifest = _open_tome(source, config_root, key)
     rows = _rows(members)
@@ -84,6 +87,7 @@ def remove_knowledge(
         task="remove knowledge",
         key=key,
         trace=trace,
+        batch_size=batch_size,
     )
 
 
@@ -162,6 +166,7 @@ def _rewrite(
     task: str,
     key: bytes | None,
     trace: bool = False,
+    batch_size: int = 0,
 ) -> int:
     if output.suffix.lower() != ".tome":
         raise tome_error(
@@ -188,7 +193,14 @@ def _rewrite(
 
         knowledge_change(task.split()[0], kept=len(kept), incoming=len(new_chunks), revision=revision)
         indexed_chunks(chunks)
-    vectors = [_embed_text(embed, manifest.passage_prefix + chunk.text, chunk.source) for chunk in chunks]
+    from tomefile.embedding import embed_texts
+
+    vectors = embed_texts(
+        embed,
+        [manifest.passage_prefix + chunk.text for chunk in chunks],
+        batch_size=batch_size,
+        task=task,
+    )
     updated = Manifest(
         type="data_tome",
         id=manifest.id,

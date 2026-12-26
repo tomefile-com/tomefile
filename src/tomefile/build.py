@@ -86,6 +86,7 @@ def build_tome(
     chunk_overlap: int = CHUNK_OVERLAP,
     key: bytes | None = None,
     trace: bool = False,
+    batch_size: int = 0,
 ) -> None:
     package_id = require_id(package_id, "id")
     if revision < 1:
@@ -160,7 +161,14 @@ def build_tome(
         )
         indexed_chunks(chunks)
     if chunks:
-        vectors = [_embed_chunk(embed, chunk, passage_prefix) for chunk in chunks]
+        from tomefile.embedding import embed_texts
+
+        vectors = embed_texts(
+            embed,
+            [passage_prefix + chunk.text for chunk in chunks],
+            batch_size=batch_size,
+            task="build the .tome",
+        )
         dimension = len(vectors[0])
     else:
         vectors = []

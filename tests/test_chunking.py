@@ -46,3 +46,32 @@ def test_invalid_utf8_names_the_file(tmp_path: Path) -> None:
     (tmp_path / "bad.txt").write_bytes(b"\xff")
     with pytest.raises(TomeError, match="bad.txt"):
         discover_documents(tmp_path)
+
+
+def test_markdown_table_stays_one_chunk() -> None:
+    from tomefile.chunking import chunk_document
+
+    text = (
+        "Intro paragraph about prices.\n\n"
+        "| Plan | Price |\n"
+        "| --- | --- |\n"
+        "| Start | 10 |\n"
+        "| Pro | 20 |\n\n"
+        "Outro after the table.\n"
+    )
+    pieces = chunk_document(text, 40)
+    tables = [piece for _start, _end, piece in pieces if piece.lstrip().startswith("| Plan |")]
+    assert len(tables) == 1
+    assert "| Start | 10 |" in tables[0]
+    assert "| Pro | 20 |" in tables[0]
+    assert all("| Start |" not in piece or piece == tables[0] for _s, _e, piece in pieces)
+
+
+def test_image_alt_and_caption_become_a_chunk() -> None:
+    from tomefile.chunking import chunk_document
+
+    text = 'Office photo: ![Sofia office](office.png "HQ lobby") end.\n'
+    pieces = chunk_document(text, 500)
+    entities = [piece for _start, _end, piece in pieces if piece == "Sofia office. HQ lobby"]
+    assert entities == ["Sofia office. HQ lobby"]
+    assert all("![Sofia office]" not in piece for _start, _end, piece in pieces)

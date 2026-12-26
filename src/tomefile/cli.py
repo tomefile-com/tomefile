@@ -54,9 +54,26 @@ class _LazyEmbedder:
             self.server.start()
         return self.server.embed(text)
 
+    def many(self, texts: list[str]) -> list[list[float]]:
+        if self.server is None:
+            self.server = LlamaServer(self.model, embeddings=True)
+            self.server.start()
+        return self.server.embed_many(texts)
+
     def stop(self) -> None:
         if self.server is not None:
             self.server.stop()
+
+
+class _ServerEmbedder:
+    def __init__(self, server: LlamaServer) -> None:
+        self.server = server
+
+    def __call__(self, text: str) -> list[float]:
+        return self.server.embed(text)
+
+    def many(self, texts: list[str]) -> list[list[float]]:
+        return self.server.embed_many(texts)
 
 
 def _fail(exc: BaseException) -> None:
@@ -105,6 +122,97 @@ def install_llama(
     typer.echo(str(path))
 
 
+@app.command("sign-keygen")
+def sign_keygen(
+    output: Path = typer.Option(..., "--output"),
+) -> None:
+    """Write a new Ed25519 signing key and print the public key."""
+    from tomefile.signing import write_sign_key
+
+    try:
+        public = write_sign_key(output)
+    except TomeError as exc:
+        _fail(exc)
+    except Exception as exc:
+        _fail(exc)
+    typer.echo(str(output))
+    typer.echo(public)
+
+
+@app.command()
+def pubkey(
+    sign: Path = typer.Option(..., "--sign", exists=True, dir_okay=False),
+) -> None:
+    """Print the base64 public key for a signing key."""
+    from tomefile.signing import public_key_b64
+
+    try:
+        typer.echo(public_key_b64(sign))
+    except TomeError as exc:
+        _fail(exc)
+    except Exception as exc:
+        _fail(exc)
+
+
+trust_app = typer.Typer(no_args_is_help=True, add_completion=False)
+app.add_typer(trust_app, name="trust")
+
+
+@trust_app.command("add")
+def trust_add(
+    signer: str = typer.Option(..., "--signer"),
+    pubkey: str | None = typer.Option(None, "--pubkey"),
+    sign: Path | None = typer.Option(None, "--sign", exists=True, dir_okay=False),
+) -> None:
+    """Trust a publisher public key."""
+    from tomefile.signing import public_key_b64, trust_signer
+
+    try:
+        if bool(pubkey) == bool(sign):
+            raise tome_error(
+                "trust a signer",
+                "trust add needs exactly one of --pubkey or --sign",
+                "--pubkey with a base64 public key, or --sign with the private key file",
+                "the trust store keeps one public key per signer",
+            )
+        public = pubkey if pubkey is not None else public_key_b64(sign)  # type: ignore[arg-type]
+        path = trust_signer(_config_root(), signer, public)
+    except TomeError as exc:
+        _fail(exc)
+    except Exception as exc:
+        _fail(exc)
+    typer.echo(str(path))
+
+
+@trust_app.command("list")
+def trust_list() -> None:
+    """List trusted publishers."""
+    from tomefile.signing import list_trusted
+
+    rows = list_trusted(_config_root())
+    if not rows:
+        typer.echo("no trusted signers")
+        return
+    for signer, public in rows:
+        typer.echo(f"{signer} {public}")
+
+
+@trust_app.command("remove")
+def trust_remove(
+    signer: str = typer.Option(..., "--signer"),
+) -> None:
+    """Remove a trusted publisher."""
+    from tomefile.signing import remove_trusted
+
+    try:
+        remove_trusted(_config_root(), signer)
+    except TomeError as exc:
+        _fail(exc)
+    except Exception as exc:
+        _fail(exc)
+    typer.echo(signer)
+
+
 @app.command()
 def keygen(
     output: Path = typer.Option(..., "--output"),
@@ -141,6 +249,7 @@ def build(
     passage_prefix: str = typer.Option("", "--passage-prefix"),
     chunk_size: int = typer.Option(500, "--chunk-size"),
     chunk_overlap: int = typer.Option(0, "--chunk-overlap"),
+    batch_size: int = typer.Option(0, "--batch-size"),
     llm: Path | None = typer.Option(None, "--llm", exists=True, dir_okay=False),
     chat_license: str | None = typer.Option(None, "--chat-license"),
     reranker: Path | None = typer.Option(None, "--reranker", exists=True, dir_okay=False),
@@ -198,6 +307,7 @@ def build(
             passage_prefix=passage_prefix,
             chunk_size=chunk_size,
             chunk_overlap=chunk_overlap,
+            batch_size=batch_size,
             key=None if key is None else load_key(key),
             trace=debug,
         )
@@ -305,9 +415,10 @@ def add(
     sign: Path | None = typer.Option(None, "--sign", exists=True, dir_okay=False),
     signer: str | None = typer.Option(None, "--signer"),
     debug: bool = typer.Option(False, "--debug"),
+    batch_size: int = typer.Option(0, "--batch-size"),
 ) -> None:
     """Add or replace documents in a .tome and bump the revision."""
-    _change_knowledge("add", file, knowledge, output, sign, signer, key, debug)
+    _change_knowledge("add", file, knowledge, output, sign, signer, key, debug, batch_size)
 
 
 @app.command()
@@ -319,9 +430,10 @@ def remove(
     sign: Path | None = typer.Option(None, "--sign", exists=True, dir_okay=False),
     signer: str | None = typer.Option(None, "--signer"),
     debug: bool = typer.Option(False, "--debug"),
+    batch_size: int = typer.Option(0, "--batch-size"),
 ) -> None:
     """Remove one indexed document from a .tome and bump the revision."""
-    _change_knowledge("remove", file, document, output, sign, signer, key, debug)
+    _change_knowledge("remove", file, document, output, sign, signer, key, debug, batch_size)
 
 
 def _change_knowledge(
@@ -333,6 +445,7 @@ def _change_knowledge(
     signer: str | None,
     key: Path | None,
     debug: bool = False,
+    batch_size: int = 0,
 ) -> None:
     from tomefile.knowledge import add_knowledge, remove_knowledge
 
@@ -349,30 +462,33 @@ def _change_knowledge(
         )
         embed_server = LlamaServer(prepared.embed_path, embeddings=True)
         embed_server.start()
+        worker = _ServerEmbedder(embed_server)
         if action == "add":
             assert isinstance(target, Path)
             revision = add_knowledge(
                 file,
                 target,
                 output,
-                embed=embed_server.embed,
+                embed=worker,
                 sign_key=sign,
                 signer=signer,
                 config_root=_config_root(),
                 key=None if key is None else load_key(key),
                 trace=debug,
+                batch_size=batch_size,
             )
         else:
             revision = remove_knowledge(
                 file,
                 str(target),
                 output,
-                embed=embed_server.embed,
+                embed=worker,
                 sign_key=sign,
                 signer=signer,
                 config_root=_config_root(),
                 key=None if key is None else load_key(key),
                 trace=debug,
+                batch_size=batch_size,
             )
     except TomeError as exc:
         _fail(exc)

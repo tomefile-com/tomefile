@@ -23,6 +23,95 @@ from tomefile.manifest import ID_RE
 PAYLOAD = "checksums.sha256"
 
 
+def write_sign_key(path: Path) -> str:
+    if path.exists():
+        raise tome_error(
+            "create a signing key",
+            f"{path} already exists",
+            "a new path for the Ed25519 private key",
+            "overwriting a signing key would make existing signatures unverifiable with the old public key",
+        )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    key = Ed25519PrivateKey.generate()
+    path.write_bytes(key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()))
+    path.chmod(0o600)
+    return public_key_b64(path)
+
+
+def public_key_b64(path: Path) -> str:
+    try:
+        loaded = load_pem_private_key(path.read_bytes(), password=None)
+    except (OSError, ValueError) as exc:
+        raise tome_error(
+            "read the signing key",
+            f"cannot read signing key {path}",
+            "a readable Ed25519 PEM PKCS#8 private key",
+            "the public key is derived from that private key",
+        ) from exc
+    if not isinstance(loaded, Ed25519PrivateKey):
+        raise tome_error(
+            "read the signing key",
+            "signing key must be an Ed25519 PEM PKCS#8 key",
+            "an Ed25519 private key in PEM PKCS#8 form",
+            "tomefile signatures use Ed25519 only",
+        )
+    public = loaded.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    return base64.b64encode(public).decode("ascii")
+
+
+def trust_signer(config_root: Path, signer: str, public_b64: str) -> Path:
+    if ID_RE.fullmatch(signer) is None:
+        raise tome_error(
+            "trust a signer",
+            "signer must be a reverse-DNS id",
+            "a signer such as com.tomefile",
+            "the trust store looks up the publisher by that id",
+        )
+    try:
+        public = base64.b64decode(public_b64, validate=True)
+    except ValueError as exc:
+        raise tome_error(
+            "trust a signer",
+            "public key is not valid base64",
+            "a base64-encoded 32-byte Ed25519 public key",
+            "the trust store compares that key with signature.json",
+        ) from exc
+    if len(public) != 32:
+        raise tome_error(
+            "trust a signer",
+            "public key must be 32 bytes",
+            "a base64-encoded 32-byte Ed25519 public key",
+            "Ed25519 public keys have a fixed size",
+        )
+    path = config_root / "trusted" / signer
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(public_b64.strip() + "\n", encoding="utf-8")
+    return path
+
+
+def list_trusted(config_root: Path) -> list[tuple[str, str]]:
+    root = config_root / "trusted"
+    if not root.is_dir():
+        return []
+    found: list[tuple[str, str]] = []
+    for path in sorted(root.iterdir()):
+        if path.is_file():
+            found.append((path.name, path.read_text(encoding="utf-8").strip()))
+    return found
+
+
+def remove_trusted(config_root: Path, signer: str) -> None:
+    path = config_root / "trusted" / signer
+    if not path.is_file():
+        raise tome_error(
+            "remove a trusted signer",
+            f"{signer} is not in the trust store",
+            "a signer previously added with tomefile trust add",
+            "there is nothing to remove",
+        )
+    path.unlink()
+
+
 def sign_checksums(checksums: bytes, key_path: Path, signer: str) -> bytes:
     if ID_RE.fullmatch(signer) is None:
         raise tome_error(

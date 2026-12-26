@@ -101,6 +101,9 @@ class LlamaServer:
     def embed(self, text: str) -> list[float]:
         return embed_query(self.base_url, text)
 
+    def embed_many(self, texts: list[str]) -> list[list[float]]:
+        return embed_batch(self.base_url, texts)
+
     def rerank_documents(self, query: str, documents: list[str], top_n: int) -> list[tuple[int, float | None]]:
         return rerank_query(self.base_url, query, documents, top_n)
 
@@ -137,6 +140,53 @@ def embed_query(base_url: str, text: str) -> list[float]:
             "the vector cannot be read from that response",
         ) from exc
     return [float(value) for value in vector]
+
+
+def embed_batch(base_url: str, texts: list[str]) -> list[list[float]]:
+    if not texts:
+        return []
+    if len(texts) == 1:
+        return [embed_query(base_url, texts[0])]
+    try:
+        response = httpx.post(
+            f"{base_url}/v1/embeddings",
+            json={"input": texts},
+            timeout=300,
+            trust_env=False,
+        )
+    except httpx.HTTPError as exc:
+        raise upstream_error(
+            "embed text",
+            f"embedder is unavailable: {exc}",
+            "the local embedding worker to answer on 127.0.0.1",
+            "queries and chunks cannot be embedded without that worker",
+        ) from exc
+    if response.status_code >= 400:
+        raise upstream_error(
+            "embed text",
+            f"embedder rejected the batch: {response.text}",
+            "the embedding worker to accept a list of texts and return one vector each",
+            "a rejected embed batch stops indexing",
+        )
+    try:
+        rows = response.json()["data"]
+        ordered = sorted(rows, key=lambda row: int(row.get("index", 0)))
+        vectors = [[float(value) for value in row["embedding"]] for row in ordered]
+    except (KeyError, TypeError, ValueError) as exc:
+        raise upstream_error(
+            "embed text",
+            "embedder returned an unexpected batch response",
+            "JSON with data[].embedding as a list of numbers",
+            "the vectors cannot be read from that response",
+        ) from exc
+    if len(vectors) != len(texts):
+        raise upstream_error(
+            "embed text",
+            "embedder returned a different number of vectors than texts",
+            "one embedding for every input text",
+            "a mismatched batch would store the wrong vectors",
+        )
+    return vectors
 
 
 def rerank_query(base_url: str, query: str, documents: list[str], top_n: int) -> list[tuple[int, float | None]]:
