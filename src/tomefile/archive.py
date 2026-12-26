@@ -3,7 +3,7 @@ from __future__ import annotations
 import zipfile
 from pathlib import Path
 
-from tomefile.errors import TomeError
+from tomefile.errors import tome_error
 from tomefile.hashing import sha256_bytes, sha256_file
 from tomefile.manifest import SHA_RE
 
@@ -24,16 +24,31 @@ def parse_checksums(raw: bytes) -> dict[str, str]:
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as exc:
-        raise TomeError("checksums.sha256 is not UTF-8") from exc
+        raise tome_error(
+            "read checksums.sha256",
+            "checksums.sha256 is not UTF-8",
+            "a UTF-8 checksum list with one sha256 and path per line",
+            "the archive checksum file cannot be decoded",
+        ) from exc
     listed: dict[str, str] = {}
     for number, line in enumerate(text.splitlines(), start=1):
         if line == "":
             continue
         digest, separator, name = line.partition("  ")  # sha256sum: digest, two spaces, name
         if separator != "  " or SHA_RE.fullmatch(digest) is None or not _safe_name(name):
-            raise TomeError(f"checksums.sha256 line {number} is malformed")
+            raise tome_error(
+                "read checksums.sha256",
+                f"checksums.sha256 line {number} is malformed",
+                "lines of the form '<sha256>  <relative-path>'",
+                "a broken checksum line cannot be trusted",
+            )
         if name in listed:
-            raise TomeError(f"checksums.sha256 lists {name} twice")
+            raise tome_error(
+                "read checksums.sha256",
+                f"checksums.sha256 lists {name} twice",
+                "each archive member listed once",
+                "duplicate checksum lines make the file ambiguous",
+            )
         listed[name] = digest
     return listed
 
@@ -41,14 +56,29 @@ def parse_checksums(raw: bytes) -> dict[str, str]:
 def verify_checksums(members: dict[str, bytes]) -> bytes:
     raw = members.get(CHECKSUMS)
     if raw is None:
-        raise TomeError("checksums.sha256 is missing")
+        raise tome_error(
+            "verify the archive",
+            "checksums.sha256 is missing",
+            "a checksums.sha256 member that lists every other member",
+            "without checksums the file cannot be checked for damage",
+        )
     listed = parse_checksums(raw)
     payload = {name: data for name, data in members.items() if name not in EXCLUDED}
     if set(listed) != set(payload):
-        raise TomeError("checksums.sha256 does not match the archive members")
+        raise tome_error(
+            "verify the archive",
+            "checksums.sha256 does not match the archive members",
+            "checksums.sha256 to list exactly the members in the ZIP",
+            "a missing or extra member means the file was changed after it was written",
+        )
     for name, digest in listed.items():
         if sha256_bytes(payload[name]) != digest:
-            raise TomeError(f"checksum mismatch for {name}")
+            raise tome_error(
+                "verify the archive",
+                f"checksum mismatch for {name}",
+                f"{name} to match the sha256 recorded in checksums.sha256",
+                "the member bytes changed after the archive was written",
+            )
     return raw
 
 
@@ -68,21 +98,54 @@ def read_archive(path: Path) -> tuple[str, dict[str, bytes]]:
     try:
         archive = zipfile.ZipFile(path)
     except zipfile.BadZipFile as exc:
-        raise TomeError(f"{path} is not a ZIP archive") from exc
+        raise tome_error(
+            f"open {path}",
+            f"{path} is not a ZIP archive",
+            "a .tome file written by tomefile build or pack",
+            "the path is not a readable ZIP",
+        ) from exc
     members: dict[str, bytes] = {}
-    with archive:
-        for info in archive.infolist():
-            if info.is_dir():
-                continue
-            if info.compress_type != zipfile.ZIP_STORED:
-                raise TomeError(f"{info.filename} is compressed; members must use store method")
-            if not _safe_name(info.filename):
-                raise TomeError(f"unsafe member {info.filename}")
-            if info.filename in members:
-                raise TomeError(f"duplicate member {info.filename}")
-            members[info.filename] = archive.read(info)
+    try:
+        with archive:
+            for info in archive.infolist():
+                if info.is_dir():
+                    continue
+                if info.compress_type != zipfile.ZIP_STORED:
+                    raise tome_error(
+                        f"open {path}",
+                        f"{info.filename} is compressed; members must use store method",
+                        "every ZIP member stored without compression",
+                        "tomefile archives are store-only so hashes stay stable",
+                    )
+                if not _safe_name(info.filename):
+                    raise tome_error(
+                        f"open {path}",
+                        f"unsafe member {info.filename}",
+                        "relative member paths without '..' or absolute names",
+                        "unsafe paths could write outside the archive",
+                    )
+                if info.filename in members:
+                    raise tome_error(
+                        f"open {path}",
+                        f"duplicate member {info.filename}",
+                        "each member name to appear once",
+                        "two copies of the same name make the archive ambiguous",
+                    )
+                members[info.filename] = archive.read(info)
+    except zipfile.BadZipFile as exc:
+        raise tome_error(
+            f"open {path}",
+            f"{path} is damaged: {exc}",
+            "an intact .tome whose members can be read",
+            "a ZIP CRC or member read failed, so the file is not safe to use",
+        ) from exc
     if not members:
-        raise TomeError(f"{path} is empty")
+        raise tome_error(
+            f"open {path}",
+            f"{path} is empty",
+            "a .tome with manifest.json, checksums.sha256, and knowledge/vectors.db",
+            "an empty archive has nothing to inspect or serve",
+        )
     return digest, members
 
 

@@ -20,6 +20,11 @@ def test_inspect_reports_counts_for_a_tome(tmp_path: Path) -> None:
     assert "signature: unsigned" in lines
     assert "embedding: BAAI/bge-small-en-v1.5" in lines
     assert "dimensions: 8" in lines
+    assert "query_prefix: " in lines
+    assert "passage_prefix: " in lines
+    assert "top_k: 3" in lines
+    assert "chunk_overlap: 0" in lines
+    assert "rerank: none" in lines
     assert "embed: models/embed.gguf" in lines
     assert "chat: none" in lines
     assert "chunks: 1" in lines
@@ -58,7 +63,7 @@ def test_inspect_reports_a_chat_reference(tmp_path: Path) -> None:
     tome = build_sample(tmp_path)
     llm = tmp_path / "chat.gguf"
     llm.write_bytes(b"chat-weights")
-    output = tmp_path / "handbook.tbox"
+    output = tmp_path / "handbook-chat.tome"
     pack_tome(
         tome,
         output,
@@ -68,7 +73,7 @@ def test_inspect_reports_a_chat_reference(tmp_path: Path) -> None:
         config_root=tmp_path / "config",
     )
     lines = _lines(inspect_archive(output))
-    assert "type: tomebox" in lines
+    assert "type: data_tome" in lines
     assert any(line.startswith("chat: reference chat.gguf ") for line in lines)
     assert "chat_license: apache-2.0 commercial=false redistribute=false attribution=true" in lines
 

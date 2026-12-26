@@ -7,7 +7,7 @@ from pathlib import Path
 import sqlite_vec
 
 from tomefile.chunking import Chunk
-from tomefile.errors import TomeError
+from tomefile.errors import tome_error
 from tomefile.hashing import sha256_text
 from tomefile.manifest import SCHEMA_VERSION
 
@@ -17,12 +17,24 @@ def create_database(
     chunks: list[Chunk],
     vectors: list[list[float]],
     meta: dict[str, str],
+    dimension: int | None = None,
 ) -> str:
-    if not chunks or len(chunks) != len(vectors):
-        raise TomeError("refusing to write an empty vector database")
-    dimension = len(vectors[0])
-    if dimension < 1 or any(len(vector) != dimension for vector in vectors):
-        raise TomeError("embedding vectors have different lengths")
+    if len(chunks) != len(vectors):
+        raise tome_error(
+            "write the vector database",
+            "chunk and vector counts do not match",
+            "one vector for every chunk",
+            "the index cannot be written from mismatched rows",
+        )
+    if chunks:
+        dimension = len(vectors[0])
+    if dimension is None or dimension < 1 or any(len(vector) != dimension for vector in vectors):
+        raise tome_error(
+            "write the vector database",
+            "embedding vectors have different lengths",
+            "every chunk vector to have the same dimension",
+            "sqlite-vec stores one fixed vector size",
+        )
     if path.exists():
         path.unlink()
     connection = _connect(path, readonly=False)
@@ -71,7 +83,12 @@ def create_database(
     finally:
         connection.close()
     if path.with_name(path.name + "-wal").exists() or path.with_name(path.name + "-shm").exists():
-        raise TomeError("refusing to package a database that still has WAL files")
+        raise tome_error(
+            "write the vector database",
+            "refusing to package a database that still has WAL files",
+            "a checkpointed SQLite file with no -wal or -shm sidecar",
+            "the archive must contain one self-contained vectors.db",
+        )
     return vec_version
 
 
@@ -82,6 +99,15 @@ def read_meta(path: Path) -> dict[str, str]:
     finally:
         connection.close()
     return {key: value for key, value in rows}
+
+
+def chunk_count(path: Path) -> int:
+    connection = _connect(path, readonly=True)
+    try:
+        count = connection.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+    finally:
+        connection.close()
+    return int(count)
 
 
 def list_chunks(path: Path) -> list[tuple[int, str, int, int, str]]:
@@ -166,7 +192,12 @@ def replace_graph(
         cleaned_nodes = [_node(node, known) for node in nodes]
         node_ids = {node[0] for node in cleaned_nodes}
         if len(node_ids) != len(cleaned_nodes):
-            raise TomeError("graph node ids must be unique")
+            raise tome_error(
+            "install the graph",
+            "graph node ids must be unique",
+            "each node id to appear once",
+            "duplicate ids make edges ambiguous",
+        )
         cleaned_edges = [_edge(edge, node_ids) for edge in edges]
         connection.execute("DELETE FROM graph_edges")
         connection.execute("DELETE FROM graph_nodes")
@@ -181,7 +212,12 @@ def replace_graph(
             )
             connection.commit()
         except sqlite3.IntegrityError as exc:
-            raise TomeError("graph rows are invalid") from exc
+            raise tome_error(
+            "install the graph",
+            "graph rows are invalid",
+            "nodes and edges that satisfy the graph table constraints",
+            "SQLite rejected one of the graph rows",
+        ) from exc
         connection.execute("PRAGMA journal_mode=DELETE")
         connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         connection.commit()
@@ -274,7 +310,12 @@ def _connect(path: Path, *, readonly: bool) -> sqlite3.Connection:
         sqlite_vec.load(connection)
         connection.enable_load_extension(False)
     except sqlite3.Error as exc:
-        raise TomeError(f"cannot open {path} with sqlite-vec") from exc
+        raise tome_error(
+            "open the vector database",
+            f"cannot open {path} with sqlite-vec",
+            "a readable SQLite file and a working sqlite-vec extension",
+            "retrieval cannot run without that database",
+        ) from exc
     return connection
 
 
@@ -307,7 +348,12 @@ def _node(node: dict[str, object], chunks: set[int]) -> tuple[int, str, str, int
     label = _label(node.get("label"), "label")
     kind = _label(node.get("kind"), "kind")
     if chunk_id not in chunks:
-        raise TomeError(f"graph node {node_id} points at missing chunk {chunk_id}")
+        raise tome_error(
+            "install the graph",
+            f"graph node {node_id} points at missing chunk {chunk_id}",
+            "every node chunk_id to exist in chunks",
+            "a node cannot point at a chunk that was never indexed",
+        )
     return node_id, label, kind, chunk_id
 
 
@@ -317,31 +363,56 @@ def _edge(edge: dict[str, object], nodes: set[int]) -> tuple[int, int, int, str]
     dst_id = _ident(edge.get("dst_id"), "dst_id")
     relation = _label(edge.get("relation"), "relation")
     if src_id not in nodes or dst_id not in nodes:
-        raise TomeError(f"graph edge {edge_id} points at a missing node")
+        raise tome_error(
+            "install the graph",
+            f"graph edge {edge_id} points at a missing node",
+            "every edge src_id and dst_id to exist in nodes",
+            "an edge cannot connect nodes that were not declared",
+        )
     return edge_id, src_id, dst_id, relation
 
 
 def _ident(value: object, field: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        raise TomeError(f"graph {field} must be a positive integer")
+        raise tome_error(
+            "install the graph",
+            f"graph {field} must be a positive integer",
+            f"{field} as an integer >= 1",
+            "graph ids and chunk ids start at 1",
+        )
     return value
 
 
 def _label(value: object, field: str) -> str:
     if not isinstance(value, str) or value.strip() == "":
-        raise TomeError(f"graph {field} must be a non-empty string")
+        raise tome_error(
+            "install the graph",
+            f"graph {field} must be a non-empty string",
+            f"{field} as a non-empty string",
+            "blank labels and relations cannot be stored",
+        )
     return value
 
 
 def _vec_version(connection: sqlite3.Connection) -> str:
     row = connection.execute("SELECT vec_version()").fetchone()
     if row is None or not row[0]:
-        raise TomeError("sqlite-vec did not report a version")
+        raise tome_error(
+            "write the vector database",
+            "sqlite-vec did not report a version",
+            "sqlite-vec loaded and returning vec_version()",
+            "the database metadata records which vec extension wrote it",
+        )
     return str(row[0])
 
 
 def _serialize(vector: list[float]) -> bytes:
     if not vector or not all(isinstance(value, (int, float)) for value in vector):
-        raise TomeError("embedding vector is empty")
+        raise tome_error(
+            "search the vector database",
+            "embedding vector is empty",
+            "a non-empty list of numbers",
+            "an empty vector cannot be matched",
+        )
     return struct.pack(f"<{len(vector)}f", *[float(value) for value in vector])
 

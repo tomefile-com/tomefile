@@ -1,0 +1,292 @@
+from __future__ import annotations
+
+import sys
+import tempfile
+from collections.abc import Callable
+from pathlib import Path
+
+from tomefile.archive import CHECKSUMS, SIGNATURE, checksum_document, read_archive, verify_checksums, write_archive
+from tomefile.chunking import Chunk, chunk_documents, discover_documents
+from tomefile.database import create_database, list_chunks
+from tomefile.errors import tome_error
+from tomefile.manifest import Manifest, default_signer, parse_manifest
+from tomefile.signing import sign_checksums, verify_signature
+
+
+def add_knowledge(
+    source: Path,
+    knowledge: Path,
+    output: Path,
+    *,
+    embed: Callable[[str], list[float]],
+    sign_key: Path | None = None,
+    signer: str | None = None,
+    config_root: Path,
+    key: bytes | None = None,
+    trace: bool = False,
+) -> int:
+    members, manifest = _open_tome(source, config_root, key)
+    incoming = _read_knowledge(knowledge)
+    if not incoming:
+        raise tome_error(
+            "add knowledge",
+            f"{knowledge} has no .txt or .md text",
+            "a UTF-8 .txt or .md file, or a directory that contains such files",
+            "only those files can be indexed",
+        )
+    kept = [row for row in _rows(members) if row[1] not in {name for name, _text in incoming}]
+    return _rewrite(
+        members,
+        manifest,
+        kept,
+        incoming,
+        output,
+        embed=embed,
+        sign_key=sign_key,
+        signer=signer,
+        task="add knowledge",
+        key=key,
+        trace=trace,
+    )
+
+
+def remove_knowledge(
+    source: Path,
+    document: str,
+    output: Path,
+    *,
+    embed: Callable[[str], list[float]],
+    sign_key: Path | None = None,
+    signer: str | None = None,
+    config_root: Path,
+    key: bytes | None = None,
+    trace: bool = False,
+) -> int:
+    members, manifest = _open_tome(source, config_root, key)
+    rows = _rows(members)
+    kept = [row for row in rows if row[1] != document]
+    if len(kept) == len(rows):
+        raise tome_error(
+            "remove knowledge",
+            f"{document} is not in the file",
+            "a source path shown by tomefile inspect",
+            "remove deletes one indexed document by that path",
+        )
+    return _rewrite(
+        members,
+        manifest,
+        kept,
+        [],
+        output,
+        embed=embed,
+        sign_key=sign_key,
+        signer=signer,
+        task="remove knowledge",
+        key=key,
+        trace=trace,
+    )
+
+
+def _open_tome(source: Path, config_root: Path, key: bytes | None) -> tuple[dict[str, bytes], Manifest]:
+    if source.suffix.lower() not in {".tome", ".tbox"}:
+        raise tome_error(
+            "change knowledge",
+            "file must end in .tome",
+            "an existing .tome",
+            "knowledge is stored inside the archive",
+        )
+    _digest, members = read_archive(source)
+    checksums = verify_checksums(members)
+    if SIGNATURE in members:
+        for warning in verify_signature(
+            checksums,
+            members[SIGNATURE],
+            config_root=config_root,
+            require_trusted=False,
+        ):
+            print(f"warning: {warning}", file=sys.stderr)
+    manifest = parse_manifest(members["manifest.json"])
+    from tomefile.crypto import unlock_database
+
+    members = dict(members)
+    members["knowledge/vectors.db"] = unlock_database(members, key, encrypted=manifest.encrypted)
+    return members, manifest
+
+
+def _read_knowledge(path: Path) -> list[tuple[str, str]]:
+    if path.is_file():
+        if path.suffix.lower() not in {".txt", ".md"}:
+            raise tome_error(
+                "add knowledge",
+                f"{path} is not a .txt or .md file",
+                "a UTF-8 .txt or .md file",
+                "other file types are not indexed",
+            )
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError as exc:
+            raise tome_error(
+                "add knowledge",
+                f"{path.name} is not valid UTF-8",
+                "a UTF-8 text file",
+                "the index stores decoded text",
+            ) from exc
+        return [(path.name, text)]
+    if path.is_dir():
+        return discover_documents(path)
+    raise tome_error(
+        "add knowledge",
+        f"{path} does not exist",
+        "an existing file or directory",
+        "there is nothing to add",
+    )
+
+
+def _rows(members: dict[str, bytes]) -> list[tuple[int, str, int, int, str]]:
+    with tempfile.TemporaryDirectory() as temporary:
+        db_path = Path(temporary) / "vectors.db"
+        db_path.write_bytes(members["knowledge/vectors.db"])
+        return list_chunks(db_path)
+
+
+def _rewrite(
+    members: dict[str, bytes],
+    manifest: Manifest,
+    kept: list[tuple[int, str, int, int, str]],
+    incoming: list[tuple[str, str]],
+    output: Path,
+    *,
+    embed: Callable[[str], list[float]],
+    sign_key: Path | None,
+    signer: str | None,
+    task: str,
+    key: bytes | None,
+    trace: bool = False,
+) -> int:
+    if output.suffix.lower() != ".tome":
+        raise tome_error(
+            task,
+            "output must end in .tome",
+            "--output pointing at a .tome file",
+            "knowledge changes write one archive",
+        )
+    documents = [(source, text) for _id, source, _start, _end, text in kept]
+    # kept rows are already chunked; rebuild them as documents would re-chunk.
+    # Keep stored chunk text and re-embed, then append newly chunked documents.
+    chunks: list[Chunk] = []
+    next_id = 1
+    for _id, source, start, end, text in kept:
+        chunks.append(Chunk(next_id, text, source, start, end))
+        next_id += 1
+    new_chunks = chunk_documents(incoming, manifest.chunk_size, manifest.chunk_overlap)
+    for chunk in new_chunks:
+        chunks.append(Chunk(next_id, chunk.text, chunk.source, chunk.start, chunk.end))
+        next_id += 1
+    revision = manifest.revision + 1
+    if trace:
+        from tomefile.debug import indexed_chunks, knowledge_change
+
+        knowledge_change(task.split()[0], kept=len(kept), incoming=len(new_chunks), revision=revision)
+        indexed_chunks(chunks)
+    vectors = [_embed_text(embed, manifest.passage_prefix + chunk.text, chunk.source) for chunk in chunks]
+    updated = Manifest(
+        type="data_tome",
+        id=manifest.id,
+        revision=revision,
+        name=manifest.name,
+        embed=manifest.embed,
+        chat=manifest.chat,
+        rerank=manifest.rerank,
+        embedding_id=manifest.embedding_id,
+        embedding_sha256=manifest.embedding_sha256,
+        dimensions=manifest.dimensions,
+        recommended_llm=manifest.recommended_llm,
+        builder=manifest.builder,
+        builder_version=manifest.builder_version,
+        chunker=manifest.chunker,
+        knowledge=manifest.knowledge,
+        embed_license=manifest.embed_license,
+        chat_license=manifest.chat_license,
+        rerank_license=manifest.rerank_license,
+        rerank_id=manifest.rerank_id,
+        rerank_sha256=manifest.rerank_sha256,
+        chunk_size=manifest.chunk_size,
+        chunk_overlap=manifest.chunk_overlap,
+        retrieve_top_k=manifest.retrieve_top_k,
+        retrieve_candidates=manifest.retrieve_candidates,
+        system_prompt=manifest.system_prompt,
+        query_prefix=manifest.query_prefix,
+        passage_prefix=manifest.passage_prefix,
+        metric=manifest.metric,
+        encrypted=manifest.encrypted,
+    )
+    if vectors and len(vectors[0]) != manifest.dimensions:
+        raise tome_error(
+            task,
+            "the embedder returned a different vector size",
+            f"vectors of length {manifest.dimensions}",
+            "the file is bound to the embedder that built it",
+        )
+    with tempfile.TemporaryDirectory() as temporary:
+        database_path = Path(temporary) / "vectors.db"
+        create_database(
+            database_path,
+            chunks,
+            vectors,
+            {
+                "package_id": manifest.id,
+                "revision": str(revision),
+                "metric": "cosine",
+                "embedding_id": manifest.embedding_id,
+                "embedding_sha256": manifest.embedding_sha256,
+            },
+            dimension=manifest.dimensions,
+        )
+        outgoing = {
+            name: data
+            for name, data in members.items()
+            if name not in {CHECKSUMS, SIGNATURE, "manifest.json", "knowledge/vectors.db", "knowledge/vectors.db.enc"}
+        }
+        outgoing["manifest.json"] = updated.dumps()
+        outgoing["knowledge/vectors.db"] = database_path.read_bytes()
+        if manifest.encrypted:
+            from tomefile.crypto import lock_database
+
+            if key is None:
+                raise tome_error(
+                    task,
+                    "this .tome is encrypted and --key was not given",
+                    "--key pointing at the company key file",
+                    "the rewritten knowledge must be locked with the same key",
+                )
+            outgoing = lock_database(outgoing, key)
+            outgoing["manifest.json"] = updated.dumps()
+    if SIGNATURE in members and sign_key is None:
+        print("warning: dropped the input signature", file=sys.stderr)
+    print("warning: graph tables were cleared because knowledge changed", file=sys.stderr)
+    checksums = checksum_document(outgoing)
+    outgoing[CHECKSUMS] = checksums
+    if sign_key is not None:
+        outgoing[SIGNATURE] = sign_checksums(checksums, sign_key, signer or default_signer(manifest.id))
+    write_archive(output, outgoing)
+    return revision
+
+
+def _embed_text(embed: Callable[[str], list[float]], text: str, source: str) -> list[float]:
+    try:
+        vector = embed(text)
+    except Exception as exc:
+        raise tome_error(
+            "change knowledge",
+            f"embedder rejected {source}: {exc}",
+            "the embedding worker to return a vector for every chunk",
+            "a failed chunk would leave the index incomplete",
+        ) from exc
+    if not vector:
+        raise tome_error(
+            "change knowledge",
+            f"embedder rejected {source}: empty vector",
+            "a non-empty embedding vector",
+            "an empty vector cannot be stored in sqlite-vec",
+        )
+    return [float(value) for value in vector]

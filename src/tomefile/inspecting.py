@@ -8,32 +8,58 @@ from pathlib import Path
 
 from tomefile.archive import CHECKSUMS, EXCLUDED, SIGNATURE, _safe_name, parse_checksums
 from tomefile.database import database_stats, list_chunks
-from tomefile.errors import TomeError
+from tomefile.errors import tome_error
 from tomefile.hashing import sha256_file
 from tomefile.manifest import LicenseGrant, Manifest, ModelRef, parse_manifest
 from tomefile.signing import verify_signature
 
 DATABASE = "knowledge/vectors.db"
-LOADED = {CHECKSUMS, SIGNATURE, "manifest.json", DATABASE}
+LOCKED = "knowledge/vectors.db.enc"
+LOADED = {CHECKSUMS, SIGNATURE, "manifest.json", DATABASE, LOCKED}
 
 
-def inspect_archive(path: Path, *, chunks: bool = False) -> str:
+def inspect_archive(path: Path, *, chunks: bool = False, key: bytes | None = None) -> str:
     archive_sha = sha256_file(path)
     size = path.stat().st_size
     sizes, small = _read_archive(path)
     if CHECKSUMS not in small:
-        raise TomeError("checksums.sha256 is missing")
+        raise tome_error(
+            "inspect the .tome",
+            "checksums.sha256 is missing",
+            "a checksums.sha256 member that lists every other member",
+            "without checksums the file cannot be checked for damage",
+        )
     listed = parse_checksums(small[CHECKSUMS])
     hashed = {name: digest for name, (_size, digest) in sizes.items() if name not in EXCLUDED}
     if set(listed) != set(hashed):
-        raise TomeError("checksums.sha256 does not match the archive members")
+        raise tome_error(
+            "inspect the .tome",
+            "checksums.sha256 does not match the archive members",
+            "checksums.sha256 to list exactly the members in the ZIP",
+            "a missing or extra member means the file was changed after it was written",
+        )
     for name, digest in listed.items():
         if hashed[name] != digest:
-            raise TomeError(f"checksum mismatch for {name}")
-    if "manifest.json" not in small or DATABASE not in small:
-        raise TomeError("manifest.json or knowledge/vectors.db is missing")
+            raise tome_error(
+                "inspect the .tome",
+                f"checksum mismatch for {name}",
+                f"{name} to match the sha256 recorded in checksums.sha256",
+                "the member bytes changed after the archive was written",
+            )
+    if "manifest.json" not in small:
+        raise tome_error(
+            "inspect the .tome",
+            "manifest.json is missing",
+            "a .tome with manifest.json",
+            "inspect reports the manifest",
+        )
     manifest = parse_manifest(small["manifest.json"])
-    stats, chunk_rows = _stats(small[DATABASE], chunks=chunks)
+    if manifest.encrypted and key is None:
+        return _locked_report(path, size, archive_sha, sizes, small, manifest)
+    from tomefile.crypto import unlock_database
+
+    database = unlock_database(small, key, encrypted=manifest.encrypted)
+    stats, chunk_rows = _stats(database, chunks=chunks)
     return _report(path, size, archive_sha, sizes, small, manifest, stats, chunk_rows)
 
 
@@ -41,32 +67,92 @@ def _read_archive(path: Path) -> tuple[dict[str, tuple[int, str]], dict[str, byt
     try:
         archive = zipfile.ZipFile(path)
     except zipfile.BadZipFile as exc:
-        raise TomeError(f"{path} is not a ZIP archive") from exc
+        raise tome_error(
+            f"inspect {path}",
+            f"{path} is not a ZIP archive",
+            "a .tome file written by tomefile build or pack",
+            "the path is not a readable ZIP",
+        ) from exc
     sizes: dict[str, tuple[int, str]] = {}
     small: dict[str, bytes] = {}
-    with archive:
-        infos = [info for info in archive.infolist() if not info.is_dir()]
-        if not infos:
-            raise TomeError(f"{path} is empty")
-        for info in infos:
-            name = info.filename
-            if info.compress_type != zipfile.ZIP_STORED:
-                raise TomeError(f"{name} is compressed; members must use store method")
-            if not _safe_name(name):
-                raise TomeError(f"unsafe member {name}")
-            if name in sizes:
-                raise TomeError(f"duplicate member {name}")
-            digest = hashlib.sha256()
-            kept: list[bytes] = []
-            with archive.open(info, "r") as handle:
-                for block in iter(lambda: handle.read(1024 * 1024), b""):
-                    digest.update(block)
-                    if name in LOADED:
-                        kept.append(block)
-            sizes[name] = (info.file_size, digest.hexdigest())
-            if name in LOADED:
-                small[name] = b"".join(kept)
+    try:
+        with archive:
+            infos = [info for info in archive.infolist() if not info.is_dir()]
+            if not infos:
+                raise tome_error(
+                f"inspect {path}",
+                f"{path} is empty",
+                "a .tome with manifest.json, checksums.sha256, and knowledge/vectors.db",
+                "an empty archive has nothing to inspect",
+            )
+            for info in infos:
+                name = info.filename
+                if info.compress_type != zipfile.ZIP_STORED:
+                    raise tome_error(
+                    f"inspect {path}",
+                    f"{name} is compressed; members must use store method",
+                    "every ZIP member stored without compression",
+                    "tomefile archives are store-only so hashes stay stable",
+                )
+                if not _safe_name(name):
+                    raise tome_error(
+                    f"inspect {path}",
+                    f"unsafe member {name}",
+                    "relative member paths without '..' or absolute names",
+                    "unsafe paths could write outside the archive",
+                )
+                if name in sizes:
+                    raise tome_error(
+                    f"inspect {path}",
+                    f"duplicate member {name}",
+                    "each member name to appear once",
+                    "two copies of the same name make the archive ambiguous",
+                )
+                digest = hashlib.sha256()
+                kept: list[bytes] = []
+                with archive.open(info, "r") as handle:
+                    for block in iter(lambda: handle.read(1024 * 1024), b""):
+                        digest.update(block)
+                        if name in LOADED:
+                            kept.append(block)
+                sizes[name] = (info.file_size, digest.hexdigest())
+                if name in LOADED:
+                    small[name] = b"".join(kept)
+    except zipfile.BadZipFile as exc:
+        raise tome_error(
+            f"inspect {path}",
+            f"{path} is damaged: {exc}",
+            "an intact .tome whose members can be read",
+            "a ZIP CRC or member read failed, so the file is not safe to use",
+        ) from exc
     return sizes, small
+
+
+def _locked_report(
+    path: Path,
+    size: int,
+    archive_sha: str,
+    sizes: dict[str, tuple[int, str]],
+    small: dict[str, bytes],
+    manifest: Manifest,
+) -> str:
+    lines = [
+        f"file: {path.name}",
+        f"bytes: {size}",
+        f"sha256: {archive_sha}",
+        f"type: {manifest.type}",
+        f"id: {manifest.id}",
+        f"name: {manifest.name}",
+        f"revision: {manifest.revision}",
+        f"signature: {_signature(small)}",
+        "encryption: aes-256-gcm",
+        "knowledge: locked",
+        f"embedding: {manifest.embedding_id}",
+        f"dimensions: {manifest.dimensions}",
+    ]
+    for name in sorted(sizes):
+        lines.append(f"member: {name} {sizes[name][0]}")
+    return "\n".join(lines)
 
 
 def _stats(
@@ -100,23 +186,33 @@ def _report(
         f"name: {manifest.name}",
         f"revision: {manifest.revision}",
         f"signature: {_signature(small)}",
+        f"encryption: {'aes-256-gcm' if manifest.encrypted else 'none'}",
         f"embedding: {manifest.embedding_id}",
         f"dimensions: {manifest.dimensions}",
         f"metric: {manifest.metric}",
+        f"query_prefix: {manifest.query_prefix}",
+        f"passage_prefix: {manifest.passage_prefix}",
         f"embed: {_model(manifest.embed)}",
         f"chat: {_model(manifest.chat)}",
+        f"rerank: {_model(manifest.rerank)}",
         f"chunks: {stats['chunks']}",
         f"sources: {len(sources)}",
         f"characters: {stats['characters']}",
         f"graph_nodes: {_count(stats['graph_nodes'])}",
         f"graph_edges: {_count(stats['graph_edges'])}",
         f"chunk_size: {manifest.chunk_size}",
+        f"chunk_overlap: {manifest.chunk_overlap}",
         f"top_k: {manifest.retrieve_top_k}",
+        f"rerank_candidates: {manifest.retrieve_candidates}",
         f"knowledge: {_grant(manifest.knowledge)}",
         f"embed_license: {_grant(manifest.embed_license)}",
     ]
     if manifest.chat_license is not None:
         lines.append(f"chat_license: {_grant(manifest.chat_license)}")
+    if manifest.rerank_license is not None:
+        lines.append(f"rerank_license: {_grant(manifest.rerank_license)}")
+    if manifest.rerank_id:
+        lines.append(f"rerank_id: {manifest.rerank_id}")
     lines.append(f"builder: {manifest.builder} {manifest.builder_version}")
     lines.append(f"chunker: {manifest.chunker}")
     if manifest.recommended_llm:
@@ -142,7 +238,12 @@ def _signature(small: dict[str, bytes]) -> str:
     try:
         body = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise TomeError("signature.json is not UTF-8 JSON") from exc
+        raise tome_error(
+            "inspect the .tome",
+            "signature.json is not UTF-8 JSON",
+            "a UTF-8 JSON signature object",
+            "inspect cannot name the signer from a broken signature file",
+        ) from exc
     return f"ed25519 {body['signer']}"
 
 

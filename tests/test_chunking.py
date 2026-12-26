@@ -16,6 +16,19 @@ def test_break_keeps_the_whitespace_in_the_chunk() -> None:
     assert "".join(piece for _start, _end, piece in pieces) == "hello world"
 
 
+def test_overlap_repeats_the_tail_of_the_previous_chunk() -> None:
+    pieces = chunk_text("abcdefghij", 4, overlap=2)
+    assert pieces[0] == (0, 4, "abcd")
+    assert pieces[1][0] == 2
+    assert pieces[1][2].startswith("cd")
+    assert pieces[-1][1] == 10
+
+
+def test_overlap_must_be_smaller_than_chunk_size() -> None:
+    with pytest.raises(TomeError, match="overlap"):
+        chunk_text("abcdef", 4, overlap=4)
+
+
 def test_ids_follow_sorted_paths(tmp_path: Path) -> None:
     (tmp_path / "b.md").write_text("bbb", encoding="utf-8")
     nested = tmp_path / "dir"

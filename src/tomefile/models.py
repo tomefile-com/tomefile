@@ -4,7 +4,7 @@ import os
 import shutil
 from pathlib import Path
 
-from tomefile.errors import TomeError
+from tomefile.errors import tome_error
 from tomefile.hashing import sha256_bytes, sha256_file
 
 
@@ -19,7 +19,13 @@ def cache_model_file(src: Path, cache_root: Path) -> tuple[str, Path]:
     _remember_name(cache_root, digest, src.name)
     if dest.exists():
         if sha256_file(dest) != digest:
-            raise TomeError(f"{dest} does not match {digest}")
+            raise tome_error(
+                "use the model cache",
+                f"{dest} does not match {digest}",
+                "the cached GGUF to match its sha256 file name",
+                "a mismatched cache file would load the wrong weights",
+            )
+
         return digest, dest
     if src.resolve() != dest.resolve():
         try:
@@ -31,13 +37,24 @@ def cache_model_file(src: Path, cache_root: Path) -> tuple[str, Path]:
 
 def cache_model_bytes(data: bytes, digest: str, filename: str, cache_root: Path) -> Path:
     if sha256_bytes(data) != digest:
-        raise TomeError(f"{filename} does not match {digest}")
+        raise tome_error(
+            "use the model cache",
+            f"{filename} does not match {digest}",
+            "the model bytes to match the declared sha256",
+            "a mismatched model would retrieve or answer with the wrong weights",
+        )
     dest = model_path(cache_root, digest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     _remember_name(cache_root, digest, filename)
     if dest.exists():
         if sha256_file(dest) != digest:
-            raise TomeError(f"{dest} does not match {digest}")
+            raise tome_error(
+                "use the model cache",
+                f"{dest} does not match {digest}",
+                "the cached GGUF to match its sha256 file name",
+                "a mismatched cache file would load the wrong weights",
+            )
+
         return dest
     dest.write_bytes(data)
     return dest
@@ -48,7 +65,12 @@ def cached_model(cache_root: Path, digest: str) -> Path | None:
     if not dest.is_file():
         return None
     if sha256_file(dest) != digest:
-        raise TomeError(f"{dest} does not match {digest}")
+        raise tome_error(
+            "use the model cache",
+            f"{dest} does not match {digest}",
+            "the cached GGUF to match its sha256 file name",
+            "a mismatched cache file would load the wrong weights",
+        )
     return dest
 
 

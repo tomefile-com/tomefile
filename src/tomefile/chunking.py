@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from tomefile.errors import TomeError
+from tomefile.errors import tome_error
 
 TEXT_SUFFIXES = {".txt", ".md"}
 
@@ -26,15 +26,32 @@ def discover_documents(input_dir: Path) -> list[tuple[str, str]]:
         try:
             text = path.read_text(encoding="utf-8")
         except UnicodeDecodeError as exc:
-            raise TomeError(f"{relative} is not valid UTF-8") from exc
+            raise tome_error(
+                "read the input documents",
+                f"{relative} is not valid UTF-8",
+                "every .txt and .md file to be UTF-8 text",
+                "build indexes decoded text, not raw bytes",
+            ) from exc
         found.append((relative, text))
     found.sort(key=lambda item: item[0].encode("utf-8"))
     return found
 
 
-def chunk_text(text: str, size: int) -> list[tuple[int, int, str]]:
+def chunk_text(text: str, size: int, overlap: int = 0) -> list[tuple[int, int, str]]:
     if size < 1:
-        raise TomeError("chunk size must be positive")
+        raise tome_error(
+            "chunk the documents",
+            "chunk size must be positive",
+            "chunk size to be an integer >= 1",
+            "a zero or negative window cannot cut text",
+        )
+    if overlap < 0 or overlap >= size:
+        raise tome_error(
+            "chunk the documents",
+            "chunk overlap must be >= 0 and < chunk size",
+            "overlap smaller than the chunk size",
+            "overlap equal to the window would never advance",
+        )
     pieces: list[tuple[int, int, str]] = []
     index = 0
     length = len(text)
@@ -52,15 +69,20 @@ def chunk_text(text: str, size: int) -> list[tuple[int, int, str]]:
         if end <= index:
             end = index + 1
         pieces.append((index, end, text[index:end]))
-        index = end
+        if end >= length:
+            break
+        next_index = end - overlap
+        if next_index <= index:
+            next_index = index + 1
+        index = next_index
     return pieces
 
 
-def chunk_documents(documents: list[tuple[str, str]], size: int) -> list[Chunk]:
+def chunk_documents(documents: list[tuple[str, str]], size: int, overlap: int = 0) -> list[Chunk]:
     chunks: list[Chunk] = []
     next_id = 1
     for source, text in documents:
-        for start, end, piece in chunk_text(text, size):
+        for start, end, piece in chunk_text(text, size, overlap):
             chunks.append(Chunk(next_id, piece, source, start, end))
             next_id += 1
     return chunks

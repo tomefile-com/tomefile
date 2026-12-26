@@ -163,7 +163,7 @@ def test_pack_references_chat_model_unless_embed_is_allowed(tmp_path: Path) -> N
     tome = build_sample(tmp_path)
     chat = tmp_path / "Llama.gguf"
     chat.write_bytes(b"chat-weights")
-    referenced = tmp_path / "bot.tbox"
+    referenced = tmp_path / "bot.tome"
     pack_tome(
         tome,
         referenced,
@@ -174,21 +174,22 @@ def test_pack_references_chat_model_unless_embed_is_allowed(tmp_path: Path) -> N
     )
     _digest, members = read_archive(referenced)
     manifest = parse_manifest(members["manifest.json"])
-    assert manifest.type == "tomebox"
+    assert manifest.type == "data_tome"
+    assert manifest.chat is not None
     assert manifest.chat_license is not None
     assert manifest.chat_license.redistribute is False
     assert "models/chat.gguf" not in members
     with pytest.raises(TomeError, match="--embed requires --redistributable"):
         pack_tome(
             tome,
-            tmp_path / "nope.tbox",
+            tmp_path / "nope.tome",
             llm=str(chat),
             chat_license="llama3.1",
             embed=True,
             cache_root=tmp_path / "cache",
             config_root=tmp_path / "config",
         )
-    embedded = tmp_path / "full.tbox"
+    embedded = tmp_path / "full.tome"
     pack_tome(
         tome,
         embedded,
@@ -203,6 +204,25 @@ def test_pack_references_chat_model_unless_embed_is_allowed(tmp_path: Path) -> N
     packed_manifest = parse_manifest(packed["manifest.json"])
     assert packed_manifest.chat == "models/chat.gguf"
     assert packed["models/chat.gguf"] == b"chat-weights"
+    prepared = prepare(
+        embedded,
+        cache_root=tmp_path / "cache",
+        config_root=tmp_path / "config",
+        require_signature=False,
+        llm=None,
+        engine="internal",
+    )
+    assert prepared.chat_path is not None
+    assert prepared.chat_path.read_bytes() == b"chat-weights"
+    with pytest.raises(TomeError, match="no chat model"):
+        prepare(
+            tome,
+            cache_root=tmp_path / "cache",
+            config_root=tmp_path / "config",
+            require_signature=False,
+            llm=None,
+            engine="internal",
+        )
 
 
 def test_cli_prints_the_package_version() -> None:
@@ -217,3 +237,38 @@ def test_compressed_member_is_rejected(tmp_path: Path) -> None:
         archive.writestr("manifest.json", b"{}")
     with pytest.raises(TomeError, match="store method"):
         read_archive(path)
+
+
+def _corrupt_member_crc(source: Path, dest: Path) -> None:
+    raw = bytearray(source.read_bytes())
+    marker = b"manifest.json"
+    index = raw.find(marker)
+    assert index > 0
+    raw[index + len(marker) + 8] ^= 0xFF
+    dest.write_bytes(raw)
+
+
+def test_damaged_archive_crc_is_a_tome_error(tmp_path: Path) -> None:
+    tome = build_sample(tmp_path)
+    damaged = tmp_path / "damaged.tome"
+    _corrupt_member_crc(tome, damaged)
+    with pytest.raises(TomeError, match="damaged"):
+        read_archive(damaged)
+
+
+def test_cli_inspect_reports_a_damaged_archive_without_a_traceback(tmp_path: Path) -> None:
+    from tomefile.inspecting import inspect_archive
+
+    tome = build_sample(tmp_path)
+    damaged = tmp_path / "damaged.tome"
+    _corrupt_member_crc(tome, damaged)
+    with pytest.raises(TomeError, match="damaged"):
+        inspect_archive(damaged)
+    result = CliRunner().invoke(app, ["inspect", str(damaged)])
+    assert result.exit_code == 1
+    assert "damaged" in result.stderr
+    assert "Problem:" in result.stderr
+    assert "Expected:" in result.stderr
+    assert "Why:" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert "BadZipFile" not in result.stderr

@@ -7,11 +7,12 @@ import typer
 import uvicorn
 
 from tomefile import __version__
-from tomefile.errors import TomeError
+from tomefile.crypto import load_key, write_key
+from tomefile.errors import TomeError, tome_error
 from tomefile.opening import prepare
 from tomefile.runtime import HttpUpstream, LlamaServer, check_ollama, choose_port
 
-app = typer.Typer(no_args_is_help=True, add_completion=False)
+app = typer.Typer(no_args_is_help=True, add_completion=False, pretty_exceptions_enable=False)
 
 
 def _show_version(value: bool) -> None:
@@ -58,19 +59,46 @@ class _LazyEmbedder:
             self.server.stop()
 
 
-def _fail(exc: TomeError) -> None:
-    typer.echo(str(exc), err=True)
+def _fail(exc: BaseException) -> None:
+    if isinstance(exc, TomeError) and "Problem:" in str(exc):
+        typer.echo(str(exc), err=True)
+    else:
+        typer.echo(
+            str(
+                tome_error(
+                    "run this command",
+                    f"{type(exc).__name__}: {exc}",
+                    "a completed command with valid inputs",
+                    "an unexpected failure escaped the normal checks",
+                )
+            ),
+            err=True,
+        )
     raise typer.Exit(code=1)
+
+
+@app.command()
+def keygen(
+    output: Path = typer.Option(..., "--output"),
+) -> None:
+    """Write a new company key file."""
+    try:
+        write_key(output)
+    except TomeError as exc:
+        _fail(exc)
+    except Exception as exc:
+        _fail(exc)
+    typer.echo(str(output))
 
 
 @app.command()
 def build(
     input_dir: Path = typer.Argument(..., exists=True, file_okay=False, dir_okay=True),
     package_id: str = typer.Option(..., "--id"),
-    revision: int = typer.Option(..., "--revision"),
-    model: Path = typer.Option(..., "--model", exists=True, dir_okay=False),
-    embed_id: str = typer.Option(..., "--embed-id"),
-    embed_license: str = typer.Option(..., "--embed-license"),
+    revision: int | None = typer.Option(None, "--revision"),
+    embedder: Path = typer.Option(..., "--embedder", exists=True, dir_okay=False),
+    embedder_id: str = typer.Option(..., "--embedder-id"),
+    embedder_license: str = typer.Option(..., "--embedder-license"),
     output: Path = typer.Option(..., "--output"),
     name: str | None = typer.Option(None, "--name"),
     knowledge_license: str = typer.Option("internal", "--knowledge-license"),
@@ -80,23 +108,52 @@ def build(
     no_redistribute_embed: bool = typer.Option(False, "--no-redistribute-embed"),
     embed_model: bool = typer.Option(False, "--embed-model"),
     recommended_llm: str = typer.Option("", "--recommended-llm"),
+    top_k: int = typer.Option(3, "--top-k"),
+    query_prefix: str = typer.Option("", "--query-prefix"),
+    passage_prefix: str = typer.Option("", "--passage-prefix"),
+    chunk_size: int = typer.Option(500, "--chunk-size"),
+    chunk_overlap: int = typer.Option(0, "--chunk-overlap"),
+    llm: Path | None = typer.Option(None, "--llm", exists=True, dir_okay=False),
+    chat_license: str | None = typer.Option(None, "--chat-license"),
+    reranker: Path | None = typer.Option(None, "--reranker", exists=True, dir_okay=False),
+    rerank_id: str | None = typer.Option(None, "--rerank-id"),
+    rerank_license: str | None = typer.Option(None, "--rerank-license"),
+    rerank_candidates: int | None = typer.Option(None, "--rerank-candidates"),
+    key: Path | None = typer.Option(None, "--key", exists=True, dir_okay=False),
     sign: Path | None = typer.Option(None, "--sign", exists=True, dir_okay=False),
     signer: str | None = typer.Option(None, "--signer"),
+    debug: bool = typer.Option(False, "--debug"),
 ) -> None:
-    """Chunk documents, embed them, and write a .tome archive."""
-    from tomefile.build import build_tome
+    """Chunk documents, embed them, and write a .tome archive. An empty input directory writes a model-only file."""
+    from tomefile.build import build_tome, next_revision
+    from tomefile.pack import pack_tome
 
-    embedder = _LazyEmbedder(model)
+    if llm is not None and not chat_license:
+        _fail(tome_error(
+            "build the .tome",
+            "--chat-license is required with --llm",
+            "--chat-license naming the chat model license, for example gemma",
+            "the manifest records the chat model license when a chat model is packed",
+        ))
+    if reranker is not None and (not rerank_id or not rerank_license):
+        _fail(tome_error(
+            "build the .tome",
+            "--rerank-id and --rerank-license are required with --reranker",
+            "--rerank-id and --rerank-license for the reranker being packed",
+            "serve later checks which reranker the file expects",
+        ))
+    worker = _LazyEmbedder(embedder)
     try:
+        revision = next_revision(output, package_id, revision)
         build_tome(
             input_dir,
             output,
             package_id=package_id,
             revision=revision,
-            model=model,
-            embed_id=embed_id,
-            embed_license_name=embed_license,
-            embed=embedder,
+            model=embedder,
+            embed_id=embedder_id,
+            embed_license_name=embedder_license,
+            embed=worker,
             name=name,
             knowledge_license=knowledge_license,
             knowledge_commercial=knowledge_commercial,
@@ -108,27 +165,61 @@ def build(
             sign_key=sign,
             signer=signer,
             cache_root=_cache_root(),
+            top_k=top_k,
+            query_prefix=query_prefix,
+            passage_prefix=passage_prefix,
+            chunk_size=chunk_size,
+            chunk_overlap=chunk_overlap,
+            key=None if key is None else load_key(key),
+            trace=debug,
         )
+        if llm is not None or reranker is not None:
+            pack_tome(
+                output,
+                output,
+                llm=None if llm is None else str(llm),
+                chat_license=chat_license,
+                cache_root=_cache_root(),
+                config_root=_config_root(),
+                embed=llm is not None,
+                redistributable=llm is not None,
+                reranker=None if reranker is None else str(reranker),
+                rerank_id=rerank_id,
+                rerank_license=rerank_license,
+                embed_reranker=reranker is not None,
+                rerank_candidates=rerank_candidates,
+                sign_key=sign,
+                signer=signer,
+                key=None if key is None else load_key(key),
+            )
     except TomeError as exc:
         _fail(exc)
+    except Exception as exc:
+        _fail(exc)
     finally:
-        embedder.stop()
+        worker.stop()
     typer.echo(str(output))
 
 
 @app.command()
 def pack(
     source: Path = typer.Argument(..., exists=True, dir_okay=False),
-    llm: str = typer.Option(..., "--llm"),
-    chat_license: str = typer.Option(..., "--chat-license"),
+    llm: str | None = typer.Option(None, "--llm"),
+    chat_license: str | None = typer.Option(None, "--chat-license"),
     output: Path = typer.Option(..., "--output"),
     chat_commercial: bool = typer.Option(False, "--chat-commercial"),
     embed: bool = typer.Option(False, "--embed"),
     redistributable: bool = typer.Option(False, "--redistributable"),
+    reranker: str | None = typer.Option(None, "--reranker"),
+    rerank_id: str | None = typer.Option(None, "--rerank-id"),
+    rerank_license: str | None = typer.Option(None, "--rerank-license"),
+    embed_reranker: bool = typer.Option(False, "--embed-reranker"),
+    rerank_candidates: int | None = typer.Option(None, "--rerank-candidates"),
+    key: Path | None = typer.Option(None, "--key", exists=True, dir_okay=False),
     sign: Path | None = typer.Option(None, "--sign", exists=True, dir_okay=False),
     signer: str | None = typer.Option(None, "--signer"),
 ) -> None:
-    """Add a chat model reference to a .tome and write a .tbox."""
+    """Add a chat model or a reranker to a .tome."""
     from tomefile.pack import pack_tome
 
     try:
@@ -142,10 +233,18 @@ def pack(
             chat_commercial=chat_commercial,
             embed=embed,
             redistributable=redistributable,
+            reranker=reranker,
+            rerank_id=rerank_id,
+            rerank_license=rerank_license,
+            embed_reranker=embed_reranker,
+            rerank_candidates=rerank_candidates,
             sign_key=sign,
             signer=signer,
+            key=None if key is None else load_key(key),
         )
     except TomeError as exc:
+        _fail(exc)
+    except Exception as exc:
         _fail(exc)
     typer.echo(str(output))
 
@@ -155,28 +254,122 @@ def graph(
     source: Path = typer.Argument(..., exists=True, dir_okay=False),
     graph_input: Path = typer.Option(..., "--input", exists=True, dir_okay=False),
     output: Path = typer.Option(..., "--output"),
+    key: Path | None = typer.Option(None, "--key", exists=True, dir_okay=False),
 ) -> None:
-    """Write graph tables into a .tome or .tbox."""
+    """Write graph tables into a .tome."""
     from tomefile.graph import install_graph
 
     try:
-        install_graph(source, graph_input, output, _config_root())
+        install_graph(source, graph_input, output, _config_root(), None if key is None else load_key(key))
     except TomeError as exc:
         _fail(exc)
+    except Exception as exc:
+        _fail(exc)
     typer.echo(str(output))
+
+
+@app.command()
+def add(
+    file: Path = typer.Argument(..., exists=True, dir_okay=False),
+    knowledge: Path = typer.Argument(..., exists=True),
+    output: Path = typer.Option(..., "--output"),
+    key: Path | None = typer.Option(None, "--key", exists=True, dir_okay=False),
+    sign: Path | None = typer.Option(None, "--sign", exists=True, dir_okay=False),
+    signer: str | None = typer.Option(None, "--signer"),
+    debug: bool = typer.Option(False, "--debug"),
+) -> None:
+    """Add or replace documents in a .tome and bump the revision."""
+    _change_knowledge("add", file, knowledge, output, sign, signer, key, debug)
+
+
+@app.command()
+def remove(
+    file: Path = typer.Argument(..., exists=True, dir_okay=False),
+    document: str = typer.Argument(...),
+    output: Path = typer.Option(..., "--output"),
+    key: Path | None = typer.Option(None, "--key", exists=True, dir_okay=False),
+    sign: Path | None = typer.Option(None, "--sign", exists=True, dir_okay=False),
+    signer: str | None = typer.Option(None, "--signer"),
+    debug: bool = typer.Option(False, "--debug"),
+) -> None:
+    """Remove one indexed document from a .tome and bump the revision."""
+    _change_knowledge("remove", file, document, output, sign, signer, key, debug)
+
+
+def _change_knowledge(
+    action: str,
+    file: Path,
+    target: Path | str,
+    output: Path,
+    sign: Path | None,
+    signer: str | None,
+    key: Path | None,
+    debug: bool = False,
+) -> None:
+    from tomefile.knowledge import add_knowledge, remove_knowledge
+
+    embed_server: LlamaServer | None = None
+    try:
+        prepared = prepare(
+            file,
+            cache_root=_cache_root(),
+            config_root=_config_root(),
+            require_signature=False,
+            llm=None,
+            engine="ollama",
+            key=None if key is None else load_key(key),
+        )
+        embed_server = LlamaServer(prepared.embed_path, embeddings=True)
+        embed_server.start()
+        if action == "add":
+            assert isinstance(target, Path)
+            revision = add_knowledge(
+                file,
+                target,
+                output,
+                embed=embed_server.embed,
+                sign_key=sign,
+                signer=signer,
+                config_root=_config_root(),
+                key=None if key is None else load_key(key),
+                trace=debug,
+            )
+        else:
+            revision = remove_knowledge(
+                file,
+                str(target),
+                output,
+                embed=embed_server.embed,
+                sign_key=sign,
+                signer=signer,
+                config_root=_config_root(),
+                key=None if key is None else load_key(key),
+                trace=debug,
+            )
+    except TomeError as exc:
+        _fail(exc)
+    except Exception as exc:
+        _fail(exc)
+    finally:
+        if embed_server is not None:
+            embed_server.stop()
+    typer.echo(f"{output} revision {revision}")
 
 
 @app.command()
 def inspect(
     file: Path = typer.Argument(..., exists=True, dir_okay=False),
     chunks: bool = typer.Option(False, "--chunks"),
+    key: Path | None = typer.Option(None, "--key", exists=True, dir_okay=False),
 ) -> None:
-    """Print stats for a .tome or .tbox."""
+    """Print stats for a .tome."""
     from tomefile.inspecting import inspect_archive
 
     try:
-        typer.echo(inspect_archive(file, chunks=chunks))
+        typer.echo(inspect_archive(file, chunks=chunks, key=None if key is None else load_key(key)))
     except TomeError as exc:
+        _fail(exc)
+    except Exception as exc:
         _fail(exc)
 
 
@@ -191,12 +384,19 @@ def serve(
     threads: int | None = typer.Option(None, "--threads", "-t"),
     require_signature: bool = typer.Option(False, "--require-signature"),
     graph: bool = typer.Option(False, "--graph"),
+    top_k: int | None = typer.Option(None, "--top-k"),
+    query_prefix: str | None = typer.Option(None, "--query-prefix"),
+    reranker: Path | None = typer.Option(None, "--reranker", exists=True, dir_okay=False),
+    rerank_candidates: int | None = typer.Option(None, "--rerank-candidates"),
+    key: Path | None = typer.Option(None, "--key", exists=True, dir_okay=False),
+    debug: bool = typer.Option(False, "--debug"),
 ) -> None:
-    """Serve a .tome or .tbox on an OpenAI-compatible local port."""
+    """Serve a .tome on an OpenAI-compatible local port."""
     from tomefile.gateway import create_app
 
     embed_server: LlamaServer | None = None
     chat_server: LlamaServer | None = None
+    rerank_server: LlamaServer | None = None
     try:
         prepared = prepare(
             file,
@@ -205,17 +405,61 @@ def serve(
             require_signature=require_signature,
             llm=llm,
             engine=engine,
+            reranker=reranker,
+            key=None if key is None else load_key(key),
         )
+        if top_k is not None:
+            if top_k < 1:
+                raise tome_error(
+                    "serve the .tome",
+                    "--top-k must be an integer >= 1",
+                    "--top-k 1 or higher",
+                    "serve returns this many chunks to the chat model",
+                )
+            prepared.manifest.retrieve_top_k = top_k
+        if query_prefix is not None:
+            prepared.manifest.query_prefix = query_prefix
+        if rerank_candidates is not None:
+            if rerank_candidates < 1:
+                raise tome_error(
+                    "serve the .tome",
+                    "--rerank-candidates must be an integer >= 1",
+                    "--rerank-candidates 1 or higher",
+                    "the reranker first scores this many vector hits",
+                )
+            prepared.manifest.retrieve_candidates = rerank_candidates
+        from tomefile.database import chunk_count
+
+        if chunk_count(prepared.db_path) == 0:
+            print(
+                "warning: this .tome has no knowledge. RAG is off. Answers come from the base chat model only.",
+                file=sys.stderr,
+            )
         embed_server = LlamaServer(prepared.embed_path, embeddings=True)
         embed_server.start()
+        rerank_fn = None
+        if prepared.rerank_path is not None:
+            rerank_server = LlamaServer(prepared.rerank_path, embeddings=False, rerank=True)
+            rerank_server.start()
+            rerank_fn = rerank_server.rerank_documents
         if engine == "ollama":
             if not ollama_model:
-                raise TomeError("--ollama-model is required when --engine is ollama")
+                raise tome_error(
+                    "serve the .tome",
+                    "--ollama-model is required when --engine is ollama",
+                    "--ollama-model naming a model already pulled in Ollama",
+                    "Ollama needs the model tag to answer",
+                )
             check_ollama()
             upstream = HttpUpstream("http://127.0.0.1:11434/v1/chat/completions", ollama_model)
         else:
             if ollama_model:
-                raise TomeError("--ollama-model is only used with --engine ollama")
+                raise tome_error(
+                    "serve the .tome",
+                    "--ollama-model is only used with --engine ollama",
+                    "either drop --ollama-model or set --engine ollama",
+                    "the internal engine loads a GGUF, not an Ollama tag",
+                )
             assert prepared.chat_path is not None
             chat_server = LlamaServer(
                 prepared.chat_path,
@@ -236,6 +480,22 @@ def serve(
                     "warning: --graph set but this file has no graph tables; using vectors",
                     file=sys.stderr,
                 )
+        if debug:
+            from tomefile.debug import serve_ready
+
+            serve_ready(
+                file=str(file),
+                package_id=prepared.manifest.id,
+                revision=prepared.manifest.revision,
+                embed_id=prepared.manifest.embedding_id,
+                dimensions=prepared.manifest.dimensions,
+                query_prefix=prepared.manifest.query_prefix,
+                top_k=prepared.manifest.retrieve_top_k,
+                rerank=rerank_fn is not None,
+                candidates=prepared.manifest.retrieve_candidates,
+                graph=graph,
+                engine=engine,
+            )
         gateway = create_app(
             prepared.manifest,
             prepared.db_path,
@@ -243,11 +503,23 @@ def serve(
             upstream.complete,
             upstream.stream,
             use_graph=graph,
+            rerank=rerank_fn,
+            trace=debug,
         )
         bind = choose_port(port)
     except TomeError as exc:
         if embed_server is not None:
             embed_server.stop()
+        if rerank_server is not None:
+            rerank_server.stop()
+        if chat_server is not None:
+            chat_server.stop()
+        _fail(exc)
+    except Exception as exc:
+        if embed_server is not None:
+            embed_server.stop()
+        if rerank_server is not None:
+            rerank_server.stop()
         if chat_server is not None:
             chat_server.stop()
         _fail(exc)
@@ -257,5 +529,7 @@ def serve(
     finally:
         if chat_server is not None:
             chat_server.stop()
+        if rerank_server is not None:
+            rerank_server.stop()
         if embed_server is not None:
             embed_server.stop()

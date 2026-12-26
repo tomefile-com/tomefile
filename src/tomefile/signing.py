@@ -17,7 +17,7 @@ from cryptography.hazmat.primitives.serialization import (
     load_pem_private_key,
 )
 
-from tomefile.errors import TomeError
+from tomefile.errors import tome_error
 from tomefile.manifest import ID_RE
 
 PAYLOAD = "checksums.sha256"
@@ -25,17 +25,37 @@ PAYLOAD = "checksums.sha256"
 
 def sign_checksums(checksums: bytes, key_path: Path, signer: str) -> bytes:
     if ID_RE.fullmatch(signer) is None:
-        raise TomeError("signer must be a reverse-DNS id")
+        raise tome_error(
+            "sign the archive",
+            "signer must be a reverse-DNS id",
+            "a signer such as com.example",
+            "the signature records who published the file",
+        )
     try:
         loaded = load_pem_private_key(key_path.read_bytes(), password=None)
     except (OSError, ValueError) as exc:
-        raise TomeError(f"cannot read signing key {key_path}") from exc
+        raise tome_error(
+            "sign the archive",
+            f"cannot read signing key {key_path}",
+            "a readable Ed25519 PEM PKCS#8 private key",
+            "signing needs the private key bytes",
+        ) from exc
     if not isinstance(loaded, Ed25519PrivateKey):
-        raise TomeError("signing key must be an Ed25519 PEM PKCS#8 key")
+        raise tome_error(
+            "sign the archive",
+            "signing key must be an Ed25519 PEM PKCS#8 key",
+            "an Ed25519 private key in PEM PKCS#8 form",
+            "tomefile signatures use Ed25519 only",
+        )
     public = loaded.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
     signature = loaded.sign(checksums)
     if len(public) != 32 or len(signature) != 64:
-        raise TomeError("unexpected Ed25519 key size")
+        raise tome_error(
+            "sign the archive",
+            "unexpected Ed25519 key size",
+            "a 32-byte public key and a 64-byte signature",
+            "the key material is not a valid Ed25519 pair",
+        )
     body = {
         "algorithm": "ed25519",
         "signer": signer,
@@ -56,33 +76,78 @@ def verify_signature(
     try:
         body = json.loads(signature_file.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise TomeError("signature.json is not UTF-8 JSON") from exc
+        raise tome_error(
+            "verify the signature",
+            "signature.json is not UTF-8 JSON",
+            "a UTF-8 JSON object with algorithm, signer, public_key, payload, and signature",
+            "the signature file cannot be parsed",
+        ) from exc
     if not isinstance(body, dict):
-        raise TomeError("signature.json must be an object")
+        raise tome_error(
+            "verify the signature",
+            "signature.json must be an object",
+            "a JSON object, not a list or string",
+            "the signature fields live on one object",
+        )
     if body.get("algorithm") != "ed25519" or body.get("payload") != PAYLOAD:
-        raise TomeError("unsupported signature")
+        raise tome_error(
+            "verify the signature",
+            "unsupported signature",
+            "algorithm ed25519 and payload checksums.sha256",
+            "this reader only checks that signature form",
+        )
     signer = body.get("signer")
     if not isinstance(signer, str) or ID_RE.fullmatch(signer) is None:
-        raise TomeError("signature signer is invalid")
+        raise tome_error(
+            "verify the signature",
+            "signature signer is invalid",
+            "signer to be a reverse-DNS id",
+            "the trust store looks up the publisher by that id",
+        )
     public_text = body.get("public_key")
     signature_text = body.get("signature")
     if not isinstance(public_text, str) or not isinstance(signature_text, str):
-        raise TomeError("signature encoding is invalid")
+        raise tome_error(
+            "verify the signature",
+            "signature encoding is invalid",
+            "public_key and signature as base64 strings",
+            "the signature bytes cannot be decoded",
+        )
     try:
         public = base64.b64decode(public_text)
         signature = base64.b64decode(signature_text)
     except ValueError as exc:
-        raise TomeError("signature encoding is invalid") from exc
+        raise tome_error(
+            "verify the signature",
+            "signature encoding is invalid",
+            "public_key and signature as base64 strings",
+            "the signature bytes cannot be decoded",
+        ) from exc
     if len(public) != 32 or len(signature) != 64:
-        raise TomeError("bad signature key length")
+        raise tome_error(
+            "verify the signature",
+            "bad signature key length",
+            "a 32-byte public key and a 64-byte signature",
+            "Ed25519 keys and signatures have fixed sizes",
+        )
     try:
         Ed25519PublicKey.from_public_bytes(public).verify(signature, checksums)
     except InvalidSignature as exc:
-        raise TomeError("signature does not match checksums.sha256") from exc
+        raise tome_error(
+            "verify the signature",
+            "signature does not match checksums.sha256",
+            "a signature made over the current checksums.sha256",
+            "the archive or the signature was changed after signing",
+        ) from exc
     trusted = _trusted_key(config_root, signer)
     if require_trusted:
         if trusted != public_text:
-            raise TomeError(f"signer {signer} is not trusted")
+            raise tome_error(
+                "verify the signature",
+                f"signer {signer} is not trusted",
+                f"~/.config/tomefile/trusted/{signer} to contain the same public key",
+                "--require-signature accepts only publishers in the local trust store",
+            )
         return []
     if trusted != public_text:
         return [f"signer {signer} is not in the trust store"]

@@ -33,6 +33,12 @@ def build_sample(
     redistribute_embed: bool = True,
     embed_model: bool = False,
     package_id: str = "com.example.handbook",
+    top_k: int = 3,
+    query_prefix: str = "",
+    passage_prefix: str = "",
+    chunk_size: int = 500,
+    chunk_overlap: int = 0,
+    embed=fake_embed,
 ) -> Path:
     source = root / "docs"
     source.mkdir()
@@ -52,8 +58,13 @@ def build_sample(
         model=model,
         embed_id="BAAI/bge-small-en-v1.5",
         embed_license_name="mit",
-        embed=fake_embed,
+        embed=embed,
         knowledge_license="internal",
+        top_k=top_k,
+        query_prefix=query_prefix,
+        passage_prefix=passage_prefix,
+        chunk_size=chunk_size,
+        chunk_overlap=chunk_overlap,
         redistribute_embed=redistribute_embed,
         embed_model=embed_model,
         sign_key=key,

@@ -1,0 +1,138 @@
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+from typer.testing import CliRunner
+
+from tomefile.archive import read_archive
+from tomefile.build import build_tome
+from tomefile.cli import app
+from tomefile.database import chunk_count, list_chunks
+from tomefile.gateway import create_app
+from tomefile.knowledge import add_knowledge, remove_knowledge
+from tomefile.manifest import parse_manifest
+from tomefile.opening import prepare
+from tests.support import build_sample, fake_embed
+
+
+def test_build_allows_a_model_only_tome(tmp_path: Path) -> None:
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    model = tmp_path / "embed.gguf"
+    model.write_bytes(b"not-a-real-gguf")
+    output = tmp_path / "base.tome"
+    build_tome(
+        docs,
+        output,
+        package_id="com.example.base",
+        revision=1,
+        model=model,
+        embed_id="BAAI/bge-small-en-v1.5",
+        embed_license_name="mit",
+        embed=fake_embed,
+        cache_root=tmp_path / "cache",
+    )
+    _digest, members = read_archive(output)
+    manifest = parse_manifest(members["manifest.json"])
+    assert manifest.dimensions == 8
+    db = tmp_path / "vectors.db"
+    db.write_bytes(members["knowledge/vectors.db"])
+    assert chunk_count(db) == 0
+
+
+def test_empty_tome_answers_without_retrieval(tmp_path: Path) -> None:
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    model = tmp_path / "embed.gguf"
+    model.write_bytes(b"not-a-real-gguf")
+    output = tmp_path / "base.tome"
+    build_tome(
+        docs,
+        output,
+        package_id="com.example.base",
+        revision=1,
+        model=model,
+        embed_id="BAAI/bge-small-en-v1.5",
+        embed_license_name="mit",
+        embed=fake_embed,
+        cache_root=tmp_path / "cache",
+    )
+    prepared = prepare(
+        output,
+        cache_root=tmp_path / "cache",
+        config_root=tmp_path / "config",
+        require_signature=False,
+        llm=None,
+        engine="ollama",
+    )
+
+    def embed(_text: str) -> list[float]:
+        raise AssertionError("empty knowledge must not embed the query")
+
+    def complete(messages: list[dict[str, str]], temperature: float | None) -> str:
+        return "base model"
+
+    def stream(messages: list[dict[str, str]], temperature: float | None):
+        yield "base model"
+
+    client = TestClient(create_app(prepared.manifest, prepared.db_path, embed, complete, stream))
+    response = client.post(
+        "/v1/chat/completions",
+        json={"messages": [{"role": "user", "content": "hello"}]},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["choices"][0]["message"]["content"] == "base model"
+    assert body["tomefile"]["rag"] is False
+    assert body["tomefile"]["sources"] == []
+
+
+def test_add_and_remove_bump_revision(tmp_path: Path) -> None:
+    tome = build_sample(tmp_path, text="alpha knowledge about leave.")
+    extra = tmp_path / "note.md"
+    extra.write_text("beta knowledge about badges.", encoding="utf-8")
+    added = tmp_path / "added.tome"
+    revision = add_knowledge(
+        tome,
+        extra,
+        added,
+        embed=fake_embed,
+        config_root=tmp_path / "config",
+    )
+    assert revision == 3
+    _digest, members = read_archive(added)
+    manifest = parse_manifest(members["manifest.json"])
+    assert manifest.revision == 3
+    db = tmp_path / "added.db"
+    db.write_bytes(members["knowledge/vectors.db"])
+    sources = {row[1] for row in list_chunks(db)}
+    assert sources == {"handbook.txt", "note.md"}
+
+    removed = tmp_path / "removed.tome"
+    revision = remove_knowledge(
+        added,
+        "handbook.txt",
+        removed,
+        embed=fake_embed,
+        config_root=tmp_path / "config",
+    )
+    assert revision == 4
+    _digest, members = read_archive(removed)
+    db = tmp_path / "removed.db"
+    db.write_bytes(members["knowledge/vectors.db"])
+    sources = {row[1] for row in list_chunks(db)}
+    assert sources == {"note.md"}
+
+
+def test_omitted_revision_starts_at_one_and_then_increments(tmp_path: Path) -> None:
+    from tomefile.build import next_revision
+
+    tome = build_sample(tmp_path)
+    assert next_revision(tmp_path / "missing.tome", "com.example.handbook", None) == 1
+    assert next_revision(tome, "com.example.handbook", None) == 3
+    assert next_revision(tome, "com.example.handbook", 9) == 9
+
+
+def test_cli_help_lists_add_and_remove() -> None:
+    runner = CliRunner()
+    assert runner.invoke(app, ["add", "--help"]).exit_code == 0
+    assert runner.invoke(app, ["remove", "--help"]).exit_code == 0

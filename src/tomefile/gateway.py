@@ -8,9 +8,12 @@ from pathlib import Path
 from fastapi import Body, FastAPI
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from tomefile.database import retrieve
-from tomefile.errors import BadRequest, TomeError, UpstreamError
+from tomefile import debug
+from tomefile.database import chunk_count, expand_graph, retrieve
+from tomefile.errors import BadRequest, TomeError, UpstreamError, bad_request, upstream_error
 from tomefile.manifest import Manifest
+
+RerankFn = Callable[[str, list[str], int], list[int] | list[tuple[int, float | None]]]
 
 
 def create_app(
@@ -21,6 +24,8 @@ def create_app(
     stream_tokens: Callable[[list[dict[str, str]], float | None], Iterator[str]],
     *,
     use_graph: bool = False,
+    rerank: RerankFn | None = None,
+    trace: bool = False,
 ) -> FastAPI:
     app = FastAPI()
 
@@ -58,30 +63,70 @@ def create_app(
         temperature = _temperature(body)
         stream = body.get("stream", False)
         if not isinstance(stream, bool):
-            raise BadRequest("stream must be a boolean")
+            raise bad_request(
+            "answer the chat request",
+            "stream must be a boolean",
+            "stream true or false, or omit stream",
+            "the gateway only supports those two response modes",
+        )
+        started = debug.request_start(query, manifest.query_prefix + query) if trace else 0.0
         try:
-            vector = embed(query)
-            rows, graph_used = retrieve(
-                db_path,
-                vector,
-                manifest.retrieve_top_k,
-                use_graph=use_graph,
-            )
+            rows = []
+            graph_used = False
+            if chunk_count(db_path) > 0:
+                vector = embed(manifest.query_prefix + query)
+                fetch_k = manifest.retrieve_candidates if rerank is not None else manifest.retrieve_top_k
+                if fetch_k < manifest.retrieve_top_k:
+                    fetch_k = manifest.retrieve_top_k
+                rows, _ignored = retrieve(
+                    db_path,
+                    vector,
+                    fetch_k,
+                    use_graph=False,
+                )
+                if trace:
+                    debug.vector_hits(rows)
+                if rerank is not None and rows:
+                    ranked = _rerank_hits(rerank, query, [str(row["text"]) for row in rows], len(rows))
+                    if trace:
+                        debug.rerank_hits(rows, ranked, manifest.retrieve_top_k)
+                    rows = [rows[index] for index, _score in ranked[: manifest.retrieve_top_k]]
+                else:
+                    rows = rows[: manifest.retrieve_top_k]
+                if use_graph:
+                    extra = expand_graph(db_path, [int(row["id"]) for row in rows], manifest.retrieve_top_k)
+                    if trace:
+                        debug.graph_hits(extra)
+                    rows = rows + extra
+                    graph_used = bool(extra)
+            elif trace:
+                debug.rag_off()
+            if trace:
+                debug.prompt_chunks(rows)
         except (BadRequest, UpstreamError, TomeError):
             raise
         except Exception as exc:
-            raise UpstreamError(f"retrieval failed: {exc}") from exc
+            raise upstream_error(
+            "answer the chat request",
+            f"retrieval failed: {exc}",
+            "the embedder, index, and optional reranker to return chunks",
+            "the chat model cannot answer without retrieved context",
+        ) from exc
         context = "\n\n".join(str(row["text"]) for row in rows)
         rendered = manifest.system_prompt.replace("{context}", context).replace("{query}", query)
         messages = _outgoing_messages(rendered, body["messages"])
         tome = _tome_object(manifest, rows, graph_used if use_graph else None)
         completion_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
         if stream:
+            if trace:
+                debug.answer_done(started, None, stream=True)
             return StreamingResponse(
                 _events(completion_id, tome, stream_tokens(messages, temperature)),
                 media_type="text/event-stream",
             )
         content = complete(messages, temperature)
+        if trace:
+            debug.answer_done(started, content, stream=False)
         return JSONResponse(_completion(completion_id, content, tome))
 
     return app
@@ -139,6 +184,7 @@ def _tome_object(
     body: dict[str, object] = {
         "id": manifest.id,
         "revision": manifest.revision,
+        "rag": bool(rows),
         "sources": [
             {"source": row["source"], "start": row["start"], "end": row["end"]} for row in rows
         ],
@@ -157,10 +203,20 @@ def _outgoing_messages(system: str, incoming: list[dict]) -> list[dict[str, str]
         if role == "system":
             continue
         if role not in {"user", "assistant"}:
-            raise BadRequest("messages contain an unsupported role")
+            raise bad_request(
+            "answer the chat request",
+            "messages contain an unsupported role",
+            "each message role to be user, assistant, or system",
+            "the gateway drops system messages and forwards user and assistant turns",
+        )
         content = message.get("content")
         if not isinstance(content, str):
-            raise BadRequest("message content must be a string")
+            raise bad_request(
+            "answer the chat request",
+            "message content must be a string",
+            "each message content as a string",
+            "the gateway does not accept multimodal or null content",
+        )
         outgoing.append({"role": role, "content": content})
     return outgoing
 
@@ -168,19 +224,60 @@ def _outgoing_messages(system: str, incoming: list[dict]) -> list[dict[str, str]
 def _last_user_text(body: dict) -> str:
     messages = body.get("messages")
     if not isinstance(messages, list):
-        raise BadRequest("messages must be a list")
+        raise bad_request(
+            "answer the chat request",
+            "messages must be a list",
+            "messages as a JSON array of role/content objects",
+            "the query is taken from the last user message",
+        )
     for message in reversed(messages):
         if not isinstance(message, dict):
-            raise BadRequest("messages must be objects")
+            raise bad_request(
+            "answer the chat request",
+            "messages must be objects",
+            "each messages item to be an object with role and content",
+            "a non-object message cannot be read",
+        )
         if message.get("role") != "user":
             continue
         content = message.get("content")
         if not isinstance(content, str):
-            raise BadRequest("message content must be a string")
+            raise bad_request(
+            "answer the chat request",
+            "message content must be a string",
+            "each message content as a string",
+            "the gateway does not accept multimodal or null content",
+        )
         if content.strip() == "":
-            raise BadRequest("the user message is empty")
+            raise bad_request(
+            "answer the chat request",
+            "the user message is empty",
+            "a non-empty user message",
+            "retrieval needs a query",
+        )
         return content
-    raise BadRequest("no user message")
+    raise bad_request(
+            "answer the chat request",
+            "no user message",
+            "at least one messages item with role user",
+            "the query is taken from the last user message",
+        )
+
+
+def _rerank_hits(
+    rerank: RerankFn,
+    query: str,
+    documents: list[str],
+    top_n: int,
+) -> list[tuple[int, float | None]]:
+    raw = rerank(query, documents, top_n)
+    hits: list[tuple[int, float | None]] = []
+    for item in raw:
+        if isinstance(item, tuple):
+            hits.append((int(item[0]), None if item[1] is None else float(item[1])))
+        else:
+            hits.append((int(item), None))
+    return hits
 
 
 def _temperature(body: dict) -> float | None:
@@ -188,5 +285,10 @@ def _temperature(body: dict) -> float | None:
         return None
     value = body["temperature"]
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise BadRequest("temperature must be a number")
+        raise bad_request(
+            "answer the chat request",
+            "temperature must be a number",
+            "temperature as a number, or omit it",
+            "the chat backend receives temperature only when it is numeric",
+        )
     return float(value)

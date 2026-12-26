@@ -12,7 +12,7 @@ from pathlib import Path
 
 import httpx
 
-from tomefile.errors import TomeError, UpstreamError
+from tomefile.errors import UpstreamError, tome_error, upstream_error
 
 
 def find_llama_server() -> str:
@@ -22,7 +22,12 @@ def find_llama_server() -> str:
     beside = Path(sys.argv[0]).resolve().parent / "llama-server"  # next to the tomefile binary
     if beside.is_file():
         return str(beside)
-    raise TomeError("llama-server is not on PATH")
+    raise tome_error(
+            "start a model worker",
+            "llama-server is not on PATH",
+            "llama-server installed and available on PATH",
+            "tomefile starts llama-server for embeddings, rerank, and chat",
+        )
 
 
 def choose_port(requested: int | None) -> int:
@@ -43,9 +48,11 @@ class LlamaServer:
         embeddings: bool,
         ngl: int | None = None,
         threads: int | None = None,
+        rerank: bool = False,
     ) -> None:
         self.model = model
         self.embeddings = embeddings
+        self.rerank = rerank
         self.ngl = ngl
         self.threads = threads
         self.port = 0
@@ -70,6 +77,8 @@ class LlamaServer:
         ]
         if self.embeddings:
             command.extend(["--embeddings", "-c", "2048"])
+        elif self.rerank:
+            command.extend(["--reranking", "-c", "2048"])
         else:
             if self.ngl is not None:
                 command.extend(["-ngl", str(self.ngl)])
@@ -84,7 +93,7 @@ class LlamaServer:
         except Exception:
             self.stop()
             raise
-        kind = "embed" if self.embeddings else "chat"
+        kind = "embed" if self.embeddings else "rerank" if self.rerank else "chat"
         print(f"{kind} worker {self.base_url}", file=sys.stderr)
 
     def stop(self) -> None:
@@ -104,6 +113,9 @@ class LlamaServer:
     def embed(self, text: str) -> list[float]:
         return embed_query(self.base_url, text)
 
+    def rerank_documents(self, query: str, documents: list[str], top_n: int) -> list[tuple[int, float | None]]:
+        return rerank_query(self.base_url, query, documents, top_n)
+
 
 def embed_query(base_url: str, text: str) -> list[float]:
     try:
@@ -111,25 +123,106 @@ def embed_query(base_url: str, text: str) -> list[float]:
             f"{base_url}/v1/embeddings",
             json={"input": text},
             timeout=120,
+            trust_env=False,
         )
     except httpx.HTTPError as exc:
-        raise UpstreamError(f"embedder is unavailable: {exc}") from exc
+        raise upstream_error(
+            "embed text",
+            f"embedder is unavailable: {exc}",
+            "the local embedding worker to answer on 127.0.0.1",
+            "queries and chunks cannot be embedded without that worker",
+        ) from exc
     if response.status_code >= 400:
-        raise UpstreamError(f"embedder rejected the query: {response.text}")
+        raise upstream_error(
+            "embed text",
+            f"embedder rejected the query: {response.text}",
+            "the embedding worker to accept the text and return a vector",
+            "a rejected embed request stops retrieval",
+        )
     try:
         vector = response.json()["data"][0]["embedding"]
     except (KeyError, IndexError, TypeError, ValueError) as exc:
-        raise UpstreamError("embedder returned an unexpected response") from exc
+        raise upstream_error(
+            "embed text",
+            "embedder returned an unexpected response",
+            "JSON with data[0].embedding as a list of numbers",
+            "the vector cannot be read from that response",
+        ) from exc
     return [float(value) for value in vector]
+
+
+def rerank_query(base_url: str, query: str, documents: list[str], top_n: int) -> list[tuple[int, float | None]]:
+    if not documents:
+        return []
+    try:
+        response = httpx.post(
+            f"{base_url}/v1/rerank",
+            json={"query": query, "documents": documents, "top_n": top_n},
+            timeout=120,
+            trust_env=False,
+        )
+    except httpx.HTTPError as exc:
+        raise upstream_error(
+            "rerank chunks",
+            f"reranker is unavailable: {exc}",
+            "the local rerank worker to answer on 127.0.0.1",
+            "candidate chunks cannot be reordered without that worker",
+        ) from exc
+    if response.status_code >= 400:
+        raise upstream_error(
+            "rerank chunks",
+            f"reranker rejected the query: {response.text}",
+            "the rerank worker to accept the query and documents",
+            "a rejected rerank request stops retrieval",
+        )
+    try:
+        body = response.json()
+        rows = body["results"] if isinstance(body, dict) else body
+        order = [_rerank_hit(row) for row in rows]
+    except (KeyError, TypeError, ValueError) as exc:
+        raise upstream_error(
+            "rerank chunks",
+            "reranker returned an unexpected response",
+            "JSON results with an index for each scored document",
+            "the new chunk order cannot be read from that response",
+        ) from exc
+    if any(index < 0 or index >= len(documents) for index, _score in order):
+        raise upstream_error(
+            "rerank chunks",
+            "reranker returned an unexpected response",
+            "each result index to point at one of the submitted documents",
+            "an out-of-range index cannot be mapped back to a chunk",
+        )
+    return order
+
+
+def _rerank_hit(row: object) -> tuple[int, float | None]:
+    if not isinstance(row, dict):
+        raise TypeError("rerank result must be an object")
+    index = int(row["index"])
+    raw = row.get("relevance_score", row.get("score"))
+    if raw is None:
+        return index, None
+    return index, float(raw)
 
 
 def check_ollama() -> None:
     try:
-        response = httpx.get("http://127.0.0.1:11434/v1/models", timeout=5)
+        response = httpx.get("http://127.0.0.1:11434/v1/models", timeout=5, trust_env=False)
     except httpx.HTTPError as exc:
-        raise TomeError(f"Ollama is not answering on 127.0.0.1:11434: {exc}") from exc
+        raise tome_error(
+            "serve with Ollama",
+            f"Ollama is not answering on 127.0.0.1:11434: {exc}",
+            "Ollama running locally on port 11434",
+            "--engine ollama sends the chat request to that server",
+        ) from exc
     if response.status_code >= 400:
-        raise TomeError(f"Ollama is not answering on 127.0.0.1:11434: HTTP {response.status_code}")
+        raise tome_error(
+            "serve with Ollama",
+            f"Ollama is not answering on 127.0.0.1:11434: HTTP {response.status_code}",
+            "Ollama running locally and returning model list successfully",
+            "--engine ollama sends the chat request to that server",
+        )
 
 
 class HttpUpstream:
@@ -139,15 +232,35 @@ class HttpUpstream:
 
     def complete(self, messages: list[dict[str, str]], temperature: float | None) -> str:
         try:
-            response = httpx.post(self.url, json=self._payload(messages, temperature, False), timeout=None)
+            response = httpx.post(
+                self.url,
+                json=self._payload(messages, temperature, False),
+                timeout=None,
+                trust_env=False,
+            )
         except httpx.HTTPError as exc:
-            raise UpstreamError(f"chat backend is unavailable: {exc}") from exc
+            raise upstream_error(
+            "answer the chat request",
+            f"chat backend is unavailable: {exc}",
+            "the chat worker or Ollama to accept the request",
+            "the retrieved chunks cannot be turned into an answer",
+        ) from exc
         if response.status_code >= 400:
-            raise UpstreamError(response.text)
+            raise upstream_error(
+            "answer the chat request",
+            response.text,
+            "the chat backend to return a completion",
+            "the chat backend rejected the request",
+        )
         try:
             return str(response.json()["choices"][0]["message"]["content"])
         except (KeyError, IndexError, TypeError, ValueError) as exc:
-            raise UpstreamError("chat backend returned an unexpected response") from exc
+            raise upstream_error(
+            "answer the chat request",
+            "chat backend returned an unexpected response",
+            "JSON with choices[0].message.content",
+            "the answer text cannot be read from that response",
+        ) from exc
 
     def stream(self, messages: list[dict[str, str]], temperature: float | None) -> Iterator[str]:
         try:
@@ -156,9 +269,15 @@ class HttpUpstream:
                 self.url,
                 json=self._payload(messages, temperature, True),
                 timeout=None,
+                trust_env=False,
             ) as response:
                 if response.status_code >= 400:
-                    raise UpstreamError(response.read().decode("utf-8", errors="replace"))
+                    raise upstream_error(
+            "answer the chat request",
+            response.read().decode("utf-8", errors="replace"),
+            "the chat backend to stream a completion",
+            "the chat backend rejected the stream",
+        )
                 for line in response.iter_lines():
                     token = _token_from_sse(line)
                     if token:
@@ -166,7 +285,12 @@ class HttpUpstream:
         except UpstreamError:
             raise
         except httpx.HTTPError as exc:
-            raise UpstreamError(f"chat backend is unavailable: {exc}") from exc
+            raise upstream_error(
+            "answer the chat request",
+            f"chat backend is unavailable: {exc}",
+            "the chat worker or Ollama to accept the request",
+            "the retrieved chunks cannot be turned into an answer",
+        ) from exc
 
     def _payload(
         self,
@@ -216,14 +340,24 @@ def _wait_healthy(base_url: str, process: subprocess.Popen[bytes], log_path: Pat
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
         if process.poll() is not None:
-            raise TomeError(f"llama-server exited\n{_tail(log_path)}")
+            raise tome_error(
+            "start a model worker",
+            f"llama-server exited\n{_tail(log_path)}",
+            "llama-server to stay up and pass the health check",
+            "the worker process stopped before it was ready",
+        )
         try:
-            response = httpx.get(f"{base_url}/health", timeout=1)
+            response = httpx.get(f"{base_url}/health", timeout=1, trust_env=False)
             if response.status_code == 200:
                 return
         except httpx.HTTPError:
             time.sleep(0.2)
-    raise TomeError(f"llama-server health check timed out\n{_tail(log_path)}")
+    raise tome_error(
+            "start a model worker",
+            f"llama-server health check timed out\n{_tail(log_path)}",
+            "llama-server /health to return 200 within 60 seconds",
+            "the worker did not become ready in time",
+        )
 
 
 def _tail(path: Path) -> str:
