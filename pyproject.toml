@@ -33,7 +33,7 @@ dev = ["pytest>=8"]
 
 [project.urls]
 Homepage = "https://tomefile.com"
-Repository = "https://github.com/s-emanuilov/tomefile"
+Repository = "https://github.com/tomefile-com/tomefile"
 
 [project.scripts]
 tomefile = "tomefile.cli:app"

@@ -1,3 +1,4 @@
 include LICENSE README.md pyproject.toml
+include scripts/install-llama.sh
 graft tests
 prune tests/__pycache__

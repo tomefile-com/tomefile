@@ -12,3 +12,20 @@ Build the index once. Hand someone the file.
 Chunk text is plaintext SQLite; this is not a way to hide a corpus. Vector search uses the embedder named in the file. A different model with the same vector size will retrieve the wrong neighbours.
 
 Site: [tomefile.com](https://tomefile.com).
+
+## Install
+
+```bash
+pip install tomefile
+tomefile doctor
+```
+
+`pip` installs the Python package only. `build`, `serve`, `add`, and `remove` also need `llama.cpp`. If `doctor` reports it missing:
+
+```bash
+tomefile install-llama
+```
+
+That clones [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp), builds `llama-server`, and puts it in `~/.cache/tomefile/bin`. Needs `git`, `cmake`, and a C++ compiler. On NVIDIA, pass `--cuda`.
+
+Homebrew also works: `brew install llama.cpp`.

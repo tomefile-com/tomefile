@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import shutil
 import socket
 import subprocess
 import sys
@@ -13,21 +12,11 @@ from pathlib import Path
 import httpx
 
 from tomefile.errors import UpstreamError, tome_error, upstream_error
+from tomefile.llama import find_llama
 
 
-def find_llama_server() -> str:
-    found = shutil.which("llama-server")
-    if found:
-        return found
-    beside = Path(sys.argv[0]).resolve().parent / "llama-server"  # next to the tomefile binary
-    if beside.is_file():
-        return str(beside)
-    raise tome_error(
-            "start a model worker",
-            "llama-server is not on PATH",
-            "llama-server installed and available on PATH",
-            "tomefile starts llama-server for embeddings, rerank, and chat",
-        )
+def find_llama_server() -> list[str]:
+    return find_llama()
 
 
 def choose_port(requested: int | None) -> int:
@@ -65,9 +54,8 @@ class LlamaServer:
 
     def start(self) -> None:
         self.port = _ephemeral_port()
-        binary = find_llama_server()
         command = [
-            binary,
+            *find_llama_server(),
             "-m",
             str(self.model),
             "--host",

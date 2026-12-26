@@ -78,6 +78,34 @@ def _fail(exc: BaseException) -> None:
 
 
 @app.command()
+def doctor() -> None:
+    """Check Python packages and llama.cpp."""
+    from tomefile.llama import doctor as run_doctor
+
+    report, code = run_doctor()
+    typer.echo(report)
+    if code:
+        raise typer.Exit(code=code)
+
+
+@app.command("install-llama")
+def install_llama(
+    cuda: bool = typer.Option(False, "--cuda"),
+    force: bool = typer.Option(False, "--force"),
+) -> None:
+    """Download llama.cpp and build llama-server."""
+    from tomefile.llama import install_llama as run_install
+
+    try:
+        path = run_install(cuda=cuda, force=force)
+    except TomeError as exc:
+        _fail(exc)
+    except Exception as exc:
+        _fail(exc)
+    typer.echo(str(path))
+
+
+@app.command()
 def keygen(
     output: Path = typer.Option(..., "--output"),
 ) -> None:
