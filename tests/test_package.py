@@ -9,7 +9,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption,
 from typer.testing import CliRunner
 
 from tomefile import __version__
-from tomefile.archive import read_archive, verify_checksums, write_archive
+from tomefile.archive import CopiedMember, read_archive, scan_archive, verify_checksums, write_archive
 from tomefile.build import build_tome
 from tomefile.cli import app
 from tomefile.database import search
@@ -244,6 +244,28 @@ def test_tbox_suffix_is_rejected(tmp_path: Path) -> None:
             llm=None,
             require_chat=False,
         )
+
+
+def test_write_archive_stores_a_member_over_the_zip64_limit(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(zipfile, "ZIP64_LIMIT", 1024)
+    payload = b"n" * 2048
+    model = tmp_path / "chat.gguf"
+    model.write_bytes(payload)
+    tome = tmp_path / "large.tome"
+    write_archive(tome, {"manifest.json": b"{}", "models/chat.gguf": model})
+    _digest, hashes, loaded = scan_archive(tome, load={"manifest.json"})
+    assert hashes["models/chat.gguf"]
+    assert "models/chat.gguf" not in loaded
+    with zipfile.ZipFile(tome) as archive:
+        info = archive.getinfo("models/chat.gguf")
+        assert info.file_size == 2048
+        assert info.compress_type == zipfile.ZIP_STORED
+        assert archive.read("models/chat.gguf") == payload
+
+    copied = tmp_path / "copied.tome"
+    write_archive(copied, {"models/chat.gguf": CopiedMember(tome, "models/chat.gguf")})
+    with zipfile.ZipFile(copied) as archive:
+        assert archive.read("models/chat.gguf") == payload
 
 
 def test_compressed_member_is_rejected(tmp_path: Path) -> None:

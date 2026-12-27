@@ -226,18 +226,39 @@ def member_digest(value: MemberData) -> str:
 
 
 def _write_member(archive: zipfile.ZipFile, info: zipfile.ZipInfo, value: MemberData) -> None:
+    size = _member_size(value)
+    info.file_size = size
+    force_zip64 = size > zipfile.ZIP64_LIMIT
     if isinstance(value, bytes):
         archive.writestr(info, value)
         return
     if isinstance(value, Path):
-        with value.open("rb") as source, archive.open(info, "w") as target:
+        with value.open("rb") as source, archive.open(info, "w", force_zip64=force_zip64) as target:
             shutil.copyfileobj(source, target, 1024 * 1024)
         return
     source_zip = _open_zip(value.archive)
     try:
         with source_zip:
-            with source_zip.open(value.name, "r") as source, archive.open(info, "w") as target:
+            with source_zip.open(value.name, "r") as source, archive.open(info, "w", force_zip64=force_zip64) as target:
                 shutil.copyfileobj(source, target, 1024 * 1024)
+    except KeyError as exc:
+        raise tome_error(
+            f"open {value.archive}",
+            f"{value.name} is missing",
+            f"the archive to contain {value.name}",
+            "the requested member is not in the ZIP",
+        ) from exc
+
+
+def _member_size(value: MemberData) -> int:
+    if isinstance(value, bytes):
+        return len(value)
+    if isinstance(value, Path):
+        return value.stat().st_size
+    archive = _open_zip(value.archive)
+    try:
+        with archive:
+            return archive.getinfo(value.name).file_size
     except KeyError as exc:
         raise tome_error(
             f"open {value.archive}",
