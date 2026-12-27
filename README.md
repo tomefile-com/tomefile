@@ -41,13 +41,15 @@ tomefile build ./docs \
 tomefile serve handbook.tome
 ```
 
+Open the chat at `http://localhost:8080/`. The OpenAI API stays at `http://localhost:8080/v1`.
+
 ```bash
 curl -s http://localhost:8080/v1/chat/completions \
   -H 'Content-Type: application/json' \
   -d '{"messages":[{"role":"user","content":"What is the leave policy?"}]}'
 ```
 
-If the file has no chat model, pass `--llm chat.gguf` to `serve`.
+If the file has no chat model, pass `--llm chat.gguf` to `serve`. `--no-ui` serves only the API. `--port` sets the port.
 
 Point Open WebUI, Continue, or any OpenAI client at `http://localhost:8080/v1`.
 
@@ -95,9 +97,10 @@ An empty input directory writes a model-only file. `serve` then starts only the 
 tomefile serve handbook.tome --llm ./chat.gguf --port 8080 -ngl 99 -t 8
 tomefile serve handbook.tome --top-k 8 --system-prompt $'Answer only from the context.\n\n{context}\n\nQuestion: {query}'
 tomefile serve handbook.tome --require-signature --key company.key
+tomefile serve handbook.tome --no-ui
 ```
 
-`serve` listens on `localhost` only. `-ngl` and `-t` go to every `llama-server` worker.
+`serve` listens on `localhost` only. The chat UI is at `/`. `--no-ui` turns it off. `-ngl` and `-t` go to every `llama-server` worker.
 
 </details>
 

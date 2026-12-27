@@ -563,6 +563,7 @@ def serve(
     rerank_candidates: int | None = typer.Option(None, "--rerank-candidates"),
     key: Path | None = typer.Option(None, "--key", exists=True, dir_okay=False),
     system_prompt: str | None = typer.Option(None, "--system-prompt"),
+    ui: bool = typer.Option(True, "--ui/--no-ui"),
     debug: bool = typer.Option(False, "--debug"),
 ) -> None:
     """Serve a .tome on an OpenAI-compatible local port."""
@@ -679,6 +680,7 @@ def serve(
             use_graph=graph,
             rerank=rerank_fn,
             trace=debug,
+            ui=ui,
         )
         bind = choose_port(port)
     except TomeError as exc:
@@ -699,6 +701,8 @@ def serve(
         _fail(exc)
     from tomefile.term import ready
 
+    if ui:
+        typer.echo(ready(f"http://127.0.0.1:{bind}/"))
     typer.echo(ready(f"http://127.0.0.1:{bind}/v1"))
     try:
         uvicorn.run(gateway, host="127.0.0.1", port=bind, log_level="info")

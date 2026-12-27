@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tomefile</title>
+  <style>
+    :root {
+      --bg: #141210;
+      --panel: #1c1916;
+      --line: #2c2722;
+      --text: #efe8dc;
+      --muted: #9a9084;
+      --accent: #d7a15f;
+      --user: #2a241e;
+      --bot: #191613;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 15px/1.5 "Iowan Old Style", "Palatino Linotype", Palatino, serif; }
+    body { display: grid; grid-template-columns: 260px 1fr; }
+    aside { border-right: 1px solid var(--line); padding: 22px 18px; background: var(--panel); }
+    aside h1 { margin: 0 0 4px; font-size: 20px; font-weight: 600; }
+    aside p { margin: 0 0 18px; color: var(--muted); font-size: 13px; }
+    .meta { display: grid; gap: 10px; }
+    .meta div { display: grid; gap: 2px; }
+    .meta span { color: var(--muted); font: 11px/1.3 ui-sans-serif, system-ui, sans-serif; letter-spacing: .04em; text-transform: uppercase; }
+    main { display: grid; grid-template-rows: 1fr auto; min-width: 0; }
+    #log { overflow: auto; padding: 28px 8vw 12px; }
+    .msg { max-width: 760px; margin: 0 auto 18px; }
+    .msg.user .bubble { background: var(--user); margin-left: 12%; }
+    .msg.assistant .bubble { background: var(--bot); border: 1px solid var(--line); }
+    .bubble { padding: 12px 14px; border-radius: 14px; white-space: pre-wrap; }
+    .meta-line { margin-top: 8px; color: var(--muted); font: 12px/1.4 ui-sans-serif, system-ui, sans-serif; }
+    details { margin-top: 8px; }
+    summary { cursor: pointer; color: var(--accent); font: 12px/1.4 ui-sans-serif, system-ui, sans-serif; }
+    .chunk { margin-top: 8px; padding: 10px 12px; border-left: 2px solid var(--accent); background: #171410; }
+    .chunk b { display: block; font: 12px/1.4 ui-sans-serif, system-ui, sans-serif; color: var(--muted); margin-bottom: 4px; }
+    form { display: flex; gap: 10px; padding: 14px 8vw 22px; border-top: 1px solid var(--line); }
+    textarea { flex: 1; resize: none; min-height: 52px; max-height: 160px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); font: inherit; }
+    button { border: 0; border-radius: 12px; padding: 0 18px; background: var(--accent); color: #1a140c; font: 600 14px ui-sans-serif, system-ui, sans-serif; cursor: pointer; }
+    button:disabled { opacity: .5; cursor: default; }
+    @media (max-width: 800px) {
+      body { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+      aside { border-right: 0; border-bottom: 1px solid var(--line); padding: 14px 16px; }
+      aside p { margin-bottom: 10px; }
+      .meta { grid-template-columns: 1fr 1fr; }
+      #log { padding: 16px 16px 8px; }
+      form { padding: 12px 16px 16px; }
+    }
+  </style>
+</head>
+<body>
+  <aside>
+    <h1 id="title">Tomefile</h1>
+    <p id="pkg">loading…</p>
+    <div class="meta">
+      <div><span>Chat</span><strong id="chat">—</strong></div>
+      <div><span>Embed</span><strong id="embed">—</strong></div>
+      <div><span>Rerank</span><strong id="rerank">—</strong></div>
+      <div><span>Knowledge</span><strong id="rag">—</strong></div>
+    </div>
+  </aside>
+  <main>
+    <div id="log"></div>
+    <form id="form">
+      <textarea id="input" placeholder="Ask the file…" rows="2"></textarea>
+      <button id="send" type="submit">Send</button>
+    </form>
+  </main>
+  <script>
+    const log = document.getElementById("log");
+    const form = document.getElementById("form");
+    const input = document.getElementById("input");
+    const send = document.getElementById("send");
+    const history = [];
+
+    function addMessage(role, text) {
+      const wrap = document.createElement("div");
+      wrap.className = "msg " + role;
+      const bubble = document.createElement("div");
+      bubble.className = "bubble";
+      bubble.textContent = text;
+      wrap.appendChild(bubble);
+      log.appendChild(wrap);
+      log.scrollTop = log.scrollHeight;
+      return wrap;
+    }
+
+    function showMeta(wrap, tome) {
+      if (!tome) return;
+      const line = document.createElement("div");
+      line.className = "meta-line";
+      const bits = [];
+      if (tome.retrieve_ms != null) bits.push("retrieve " + tome.retrieve_ms + " ms");
+      if (tome.generate_ms != null) bits.push("generate " + tome.generate_ms + " ms");
+      if (tome.total_ms != null) bits.push("total " + tome.total_ms + " ms");
+      bits.push(tome.rag ? (tome.sources || []).length + " chunks" : "RAG off");
+      line.textContent = bits.join(" · ");
+      wrap.appendChild(line);
+      if (tome.sources && tome.sources.length) {
+        const box = document.createElement("details");
+        box.open = true;
+        const summary = document.createElement("summary");
+        summary.textContent = "Sources";
+        box.appendChild(summary);
+        for (const source of tome.sources) {
+          const chunk = document.createElement("div");
+          chunk.className = "chunk";
+          const label = document.createElement("b");
+          label.textContent = source.source + "  " + source.start + "–" + source.end;
+          const text = document.createElement("div");
+          text.textContent = source.text || "";
+          chunk.appendChild(label);
+          chunk.appendChild(text);
+          box.appendChild(chunk);
+        }
+        wrap.appendChild(box);
+      }
+    }
+
+    async function loadStatus() {
+      const response = await fetch("/api/status");
+      const status = await response.json();
+      document.getElementById("title").textContent = status.name;
+      document.getElementById("pkg").textContent = status.id + "  rev " + status.revision;
+      document.getElementById("chat").textContent = status.models.chat || "—";
+      document.getElementById("embed").textContent = status.models.embed || "—";
+      document.getElementById("rerank").textContent = status.models.rerank || "off";
+      document.getElementById("rag").textContent = status.rag ? status.chunks + " chunks" : "RAG off";
+    }
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const text = input.value.trim();
+      if (!text) return;
+      input.value = "";
+      addMessage("user", text);
+      history.push({ role: "user", content: text });
+      const wrap = addMessage("assistant", "");
+      const bubble = wrap.querySelector(".bubble");
+      send.disabled = true;
+      try {
+        const response = await fetch("/v1/chat/completions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ messages: history, stream: true }),
+        });
+        if (!response.ok) {
+          const err = await response.json();
+          bubble.textContent = (err.error && err.error.message) || "Request failed";
+          return;
+        }
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let answer = "";
+        let tome = null;
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const parts = buffer.split("\n\n");
+          buffer = parts.pop();
+          for (const part of parts) {
+            const line = part.trim();
+            if (!line.startsWith("data:")) continue;
+            const data = line.slice(5).trim();
+            if (data === "[DONE]") continue;
+            const payload = JSON.parse(data);
+            if (payload.error) {
+              bubble.textContent = payload.error.message;
+              return;
+            }
+            const delta = payload.choices && payload.choices[0] && payload.choices[0].delta;
+            if (delta && delta.content) {
+              answer += delta.content;
+              bubble.textContent = answer;
+              log.scrollTop = log.scrollHeight;
+            }
+            if (payload.tomefile) tome = payload.tomefile;
+          }
+        }
+        history.push({ role: "assistant", content: answer });
+        showMeta(wrap, tome);
+      } catch (err) {
+        bubble.textContent = String(err);
+      } finally {
+        send.disabled = false;
+        input.focus();
+      }
+    });
+
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        form.requestSubmit();
+      }
+    });
+
+    loadStatus();
+    input.focus();
+  </script>
+</body>
+</html>

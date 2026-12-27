@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import json
+import time
 import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from fastapi import Body, FastAPI
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 
 from tomefile import debug
 from tomefile.database import chunk_count, expand_graph, retrieve
@@ -26,8 +27,19 @@ def create_app(
     use_graph: bool = False,
     rerank: RerankFn | None = None,
     trace: bool = False,
+    ui: bool = True,
 ) -> FastAPI:
     app = FastAPI()
+    status = _status(manifest, db_path, rerank is not None, use_graph)
+
+    if ui:
+        @app.get("/", response_class=HTMLResponse)
+        def chat_ui() -> str:
+            return _ui_html()
+
+        @app.get("/api/status")
+        def api_status() -> dict[str, object]:
+            return status
 
     @app.exception_handler(BadRequest)
     def bad_request(_request: object, exc: BadRequest) -> JSONResponse:
@@ -70,6 +82,8 @@ def create_app(
             "the gateway only supports those two response modes",
         )
         started = debug.request_start(query, manifest.query_prefix + query) if trace else 0.0
+        clock = time.monotonic()
+        retrieve_ms = 0
         try:
             rows = []
             graph_used = False
@@ -103,6 +117,7 @@ def create_app(
                 debug.rag_off()
             if trace:
                 debug.prompt_chunks(rows)
+            retrieve_ms = int((time.monotonic() - clock) * 1000)
         except (BadRequest, UpstreamError, TomeError):
             raise
         except Exception as exc:
@@ -115,16 +130,19 @@ def create_app(
         context = "\n\n".join(str(row["text"]) for row in rows)
         rendered = manifest.system_prompt.replace("{context}", context).replace("{query}", query)
         messages = _outgoing_messages(rendered, body["messages"])
-        tome = _tome_object(manifest, rows, graph_used if use_graph else None)
+        tome = _tome_object(manifest, rows, graph_used if use_graph else None, retrieve_ms, rerank is not None)
         completion_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
         if stream:
             if trace:
                 debug.answer_done(started, None, stream=True)
             return StreamingResponse(
-                _events(completion_id, tome, stream_tokens(messages, temperature)),
+                _events(completion_id, tome, stream_tokens(messages, temperature), clock),
                 media_type="text/event-stream",
             )
+        gen_started = time.monotonic()
         content = complete(messages, temperature)
+        tome["generate_ms"] = int((time.monotonic() - gen_started) * 1000)
+        tome["total_ms"] = int((time.monotonic() - clock) * 1000)
         if trace:
             debug.answer_done(started, content, stream=False)
         return JSONResponse(_completion(completion_id, content, tome))
@@ -132,10 +150,19 @@ def create_app(
     return app
 
 
-def _events(completion_id: str, tome: dict[str, object], tokens: Iterator[str]) -> Iterator[str]:
+def _events(
+    completion_id: str,
+    tome: dict[str, object],
+    tokens: Iterator[str],
+    clock: float,
+) -> Iterator[str]:
+    gen_started = time.monotonic()
     try:
         for token in tokens:
             yield _sse(_chunk(completion_id, token, None, tome))
+        tome = dict(tome)
+        tome["generate_ms"] = int((time.monotonic() - gen_started) * 1000)
+        tome["total_ms"] = int((time.monotonic() - clock) * 1000)
         yield _sse(_chunk(completion_id, "", "stop", tome))
         yield "data: [DONE]\n\n"
     except UpstreamError as exc:
@@ -180,13 +207,23 @@ def _tome_object(
     manifest: Manifest,
     rows: list[dict[str, object]],
     graph_used: bool | None,
+    retrieve_ms: int,
+    rerank_on: bool,
 ) -> dict[str, object]:
     body: dict[str, object] = {
         "id": manifest.id,
         "revision": manifest.revision,
         "rag": bool(rows),
+        "retrieve_ms": retrieve_ms,
+        "models": _models(manifest, rerank_on),
         "sources": [
-            {"source": row["source"], "start": row["start"], "end": row["end"]} for row in rows
+            {
+                "source": row["source"],
+                "start": row["start"],
+                "end": row["end"],
+                "text": row["text"],
+            }
+            for row in rows
         ],
     }
     if graph_used is not None:
@@ -278,6 +315,40 @@ def _rerank_hits(
         else:
             hits.append((int(item), None))
     return hits
+
+
+def _models(manifest: Manifest, rerank_on: bool) -> dict[str, object]:
+    chat = None
+    if isinstance(manifest.chat, str):
+        chat = manifest.chat
+    elif manifest.chat is not None:
+        chat = manifest.chat.filename
+    rerank = manifest.rerank_id or None
+    if not rerank_on:
+        rerank = None
+    return {
+        "embed": manifest.embedding_id,
+        "chat": chat or manifest.name,
+        "rerank": rerank,
+    }
+
+
+def _status(manifest: Manifest, db_path: Path, rerank_on: bool, graph_on: bool) -> dict[str, object]:
+    chunks = chunk_count(db_path)
+    return {
+        "name": manifest.name,
+        "id": manifest.id,
+        "revision": manifest.revision,
+        "chunks": chunks,
+        "rag": chunks > 0,
+        "graph": graph_on,
+        "models": _models(manifest, rerank_on and chunks > 0),
+    }
+
+
+def _ui_html() -> str:
+    path = Path(__file__).with_name("ui") / "index.html"
+    return path.read_text(encoding="utf-8")
 
 
 def _temperature(body: dict) -> float | None:

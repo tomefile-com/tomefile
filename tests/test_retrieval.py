@@ -293,6 +293,8 @@ def test_cli_build_help_lists_retrieval_flags() -> None:
     assert "--query-prefix" in serve.stdout
     assert "--reranker" in serve.stdout
     assert "--system-prompt" in serve.stdout
+    assert "--port" in serve.stdout
+    assert "--no-ui" in serve.stdout
 
 
 def test_cli_serve_rejects_system_prompt_without_placeholders(tmp_path: Path) -> None:
