@@ -231,6 +231,21 @@ def test_cli_prints_the_package_version() -> None:
     assert result.stdout.strip() == __version__
 
 
+def test_tbox_suffix_is_rejected(tmp_path: Path) -> None:
+    tome = build_sample(tmp_path)
+    boxed = tmp_path / "handbook.tbox"
+    boxed.write_bytes(tome.read_bytes())
+    with pytest.raises(TomeError, match="file must end in .tome"):
+        prepare(
+            boxed,
+            cache_root=tmp_path / "cache",
+            config_root=tmp_path / "config",
+            require_signature=False,
+            llm=None,
+            require_chat=False,
+        )
+
+
 def test_compressed_member_is_rejected(tmp_path: Path) -> None:
     path = tmp_path / "bad.tome"
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:

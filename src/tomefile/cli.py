@@ -44,19 +44,21 @@ def _config_root() -> Path:
 
 class _LazyEmbedder:
     # llama-server starts on the first embed(), so flag errors fail first
-    def __init__(self, model: Path) -> None:
+    def __init__(self, model: Path, *, ngl: int | None = None, threads: int | None = None) -> None:
         self.model = model
+        self.ngl = ngl
+        self.threads = threads
         self.server: LlamaServer | None = None
 
     def __call__(self, text: str) -> list[float]:
         if self.server is None:
-            self.server = LlamaServer(self.model, embeddings=True)
+            self.server = LlamaServer(self.model, embeddings=True, ngl=self.ngl, threads=self.threads)
             self.server.start()
         return self.server.embed(text)
 
     def many(self, texts: list[str]) -> list[list[float]]:
         if self.server is None:
-            self.server = LlamaServer(self.model, embeddings=True)
+            self.server = LlamaServer(self.model, embeddings=True, ngl=self.ngl, threads=self.threads)
             self.server.start()
         return self.server.embed_many(texts)
 
@@ -260,6 +262,8 @@ def build(
     sign: Path | None = typer.Option(None, "--sign", exists=True, dir_okay=False),
     signer: str | None = typer.Option(None, "--signer"),
     system_prompt: str | None = typer.Option(None, "--system-prompt"),
+    gpu_layers: int | None = typer.Option(None, "--gpu-layers", "-ngl"),
+    threads: int | None = typer.Option(None, "--threads", "-t"),
     debug: bool = typer.Option(False, "--debug"),
 ) -> None:
     """Chunk documents, embed them, and write a .tome archive. An empty input directory writes a model-only file."""
@@ -280,7 +284,7 @@ def build(
             "--rerank-id and --rerank-license for the reranker being packed",
             "serve later checks which reranker the file expects",
         ))
-    worker = _LazyEmbedder(embedder)
+    worker = _LazyEmbedder(embedder, ngl=gpu_layers, threads=threads)
     try:
         revision = next_revision(output, package_id, revision)
         build_tome(
@@ -418,9 +422,11 @@ def add(
     signer: str | None = typer.Option(None, "--signer"),
     debug: bool = typer.Option(False, "--debug"),
     batch_size: int = typer.Option(0, "--batch-size"),
+    gpu_layers: int | None = typer.Option(None, "--gpu-layers", "-ngl"),
+    threads: int | None = typer.Option(None, "--threads", "-t"),
 ) -> None:
     """Add or replace documents in a .tome and bump the revision."""
-    _change_knowledge("add", file, knowledge, output, sign, signer, key, debug, batch_size)
+    _change_knowledge("add", file, knowledge, output, sign, signer, key, debug, batch_size, gpu_layers, threads)
 
 
 @app.command()
@@ -433,9 +439,11 @@ def remove(
     signer: str | None = typer.Option(None, "--signer"),
     debug: bool = typer.Option(False, "--debug"),
     batch_size: int = typer.Option(0, "--batch-size"),
+    gpu_layers: int | None = typer.Option(None, "--gpu-layers", "-ngl"),
+    threads: int | None = typer.Option(None, "--threads", "-t"),
 ) -> None:
     """Remove one indexed document from a .tome and bump the revision."""
-    _change_knowledge("remove", file, document, output, sign, signer, key, debug, batch_size)
+    _change_knowledge("remove", file, document, output, sign, signer, key, debug, batch_size, gpu_layers, threads)
 
 
 def _change_knowledge(
@@ -448,6 +456,8 @@ def _change_knowledge(
     key: Path | None,
     debug: bool = False,
     batch_size: int = 0,
+    gpu_layers: int | None = None,
+    threads: int | None = None,
 ) -> None:
     from tomefile.knowledge import add_knowledge, remove_knowledge
 
@@ -462,7 +472,7 @@ def _change_knowledge(
             require_chat=False,
             key=None if key is None else load_key(key),
         )
-        embed_server = LlamaServer(prepared.embed_path, embeddings=True)
+        embed_server = LlamaServer(prepared.embed_path, embeddings=True, ngl=gpu_layers, threads=threads)
         embed_server.start()
         worker = _ServerEmbedder(embed_server)
         if action == "add":
@@ -588,11 +598,22 @@ def serve(
                 "warning: this .tome has no knowledge. RAG is off. Answers come from the base chat model only.",
                 file=sys.stderr,
             )
-        embed_server = LlamaServer(prepared.embed_path, embeddings=True)
+        embed_server = LlamaServer(
+            prepared.embed_path,
+            embeddings=True,
+            ngl=gpu_layers,
+            threads=threads,
+        )
         embed_server.start()
         rerank_fn = None
         if prepared.rerank_path is not None:
-            rerank_server = LlamaServer(prepared.rerank_path, embeddings=False, rerank=True)
+            rerank_server = LlamaServer(
+                prepared.rerank_path,
+                embeddings=False,
+                rerank=True,
+                ngl=gpu_layers,
+                threads=threads,
+            )
             rerank_server.start()
             rerank_fn = rerank_server.rerank_documents
         assert prepared.chat_path is not None

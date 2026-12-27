@@ -67,11 +67,10 @@ class LlamaServer:
             command.extend(["--embeddings", "-c", "2048"])
         elif self.rerank:
             command.extend(["--reranking", "-c", "2048"])
-        else:
-            if self.ngl is not None:
-                command.extend(["-ngl", str(self.ngl)])
-            if self.threads is not None:
-                command.extend(["-t", str(self.threads)])
+        if self.ngl is not None:
+            command.extend(["-ngl", str(self.ngl)])
+        if self.threads is not None:
+            command.extend(["-t", str(self.threads)])
         handle = tempfile.NamedTemporaryFile(prefix="tomefile-llama-", suffix=".log", delete=False)
         self._log = Path(handle.name)
         self._process = subprocess.Popen(command, stdout=handle, stderr=subprocess.STDOUT, env=llama_env(command))
@@ -356,7 +355,7 @@ def _can_bind(port: int) -> bool:
 
 
 def _wait_healthy(base_url: str, process: subprocess.Popen[bytes], log_path: Path) -> None:
-    deadline = time.monotonic() + 60
+    deadline = time.monotonic() + 300
     while time.monotonic() < deadline:
         if process.poll() is not None:
             raise tome_error(
@@ -374,7 +373,7 @@ def _wait_healthy(base_url: str, process: subprocess.Popen[bytes], log_path: Pat
     raise tome_error(
             "start a model worker",
             f"llama-server health check timed out\n{_tail(log_path)}",
-            "llama-server /health to return 200 within 60 seconds",
+            "llama-server /health to return 200 within 300 seconds",
             "the worker did not become ready in time",
         )
 

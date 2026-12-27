@@ -165,6 +165,13 @@ def database_stats(path: Path) -> dict[str, object]:
     }
 
 
+def graph_row_count(path: Path) -> int:
+    stats = database_stats(path)
+    nodes = stats["graph_nodes"]
+    edges = stats["graph_edges"]
+    return (0 if nodes is None else int(nodes)) + (0 if edges is None else int(edges))
+
+
 def has_graph(path: Path) -> bool:
     connection = _connect(path, readonly=True)
     try:

@@ -86,6 +86,38 @@ def test_empty_tome_answers_without_retrieval(tmp_path: Path) -> None:
     assert body["tomefile"]["sources"] == []
 
 
+def test_add_warns_only_when_graph_rows_exist(tmp_path: Path, capsys) -> None:
+    tome = build_sample(tmp_path, text="alpha knowledge about leave.")
+    extra = tmp_path / "note.md"
+    extra.write_text("beta knowledge about badges.", encoding="utf-8")
+    add_knowledge(
+        tome,
+        extra,
+        tmp_path / "plain.tome",
+        embed=fake_embed,
+        config_root=tmp_path / "config",
+    )
+    assert "graph tables were cleared" not in capsys.readouterr().err
+
+    from tomefile.graph import install_graph
+
+    graph = tmp_path / "graph.json"
+    graph.write_text(
+        '{"nodes":[{"id":1,"label":"alpha","kind":"topic","chunk_id":1}],"edges":[]}',
+        encoding="utf-8",
+    )
+    linked = tmp_path / "linked.tome"
+    install_graph(tome, graph, linked, tmp_path / "config")
+    add_knowledge(
+        linked,
+        extra,
+        tmp_path / "cleared.tome",
+        embed=fake_embed,
+        config_root=tmp_path / "config",
+    )
+    assert "graph tables were cleared" in capsys.readouterr().err
+
+
 def test_add_and_remove_bump_revision(tmp_path: Path) -> None:
     tome = build_sample(tmp_path, text="alpha knowledge about leave.")
     extra = tmp_path / "note.md"

@@ -35,7 +35,7 @@ def prepare(
     key: bytes | None = None,
 ) -> Prepared:
     suffix = path.suffix.lower()
-    if suffix not in {".tome", ".tbox"}:
+    if suffix != ".tome":
         raise tome_error(
             "open the .tome",
             "file must end in .tome",

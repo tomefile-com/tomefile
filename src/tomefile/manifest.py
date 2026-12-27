@@ -199,7 +199,7 @@ def parse_manifest(data: bytes) -> Manifest:
         "manifest.json must be an object",
     )
     package_type = _string(body, "type")
-    if package_type not in {"data_tome", "tomebox"}:
+    if package_type != "data_tome":
         raise _manifest_error(
         "type must be data_tome",
     )
@@ -301,10 +301,6 @@ def parse_manifest(data: bytes) -> Manifest:
     elif "chat" in license_body:
         raise _manifest_error(
         "license.chat requires models.chat",
-    )
-    elif package_type == "tomebox":
-        raise _manifest_error(
-        "models.chat is required",
     )
     rerank_license = None
     rerank_id = ""

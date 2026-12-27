@@ -16,7 +16,7 @@ from tomefile.archive import (
     write_archive,
 )
 from tomefile.chunking import Chunk, chunk_documents, discover_documents
-from tomefile.database import create_database, list_chunks
+from tomefile.database import create_database, graph_row_count, list_chunks
 from tomefile.errors import tome_error
 from tomefile.manifest import Manifest, default_signer, parse_manifest
 from tomefile.signing import sign_checksums, verify_signature
@@ -101,7 +101,7 @@ def remove_knowledge(
 
 
 def _open_tome(source: Path, config_root: Path, key: bytes | None) -> tuple[dict[str, MemberData], Manifest]:
-    if source.suffix.lower() not in {".tome", ".tbox"}:
+    if source.suffix.lower() != ".tome":
         raise tome_error(
             "change knowledge",
             "file must end in .tome",
@@ -178,6 +178,16 @@ def _rows(members: dict[str, MemberData]) -> list[tuple[int, str, int, int, str]
         db_path = Path(temporary) / "vectors.db"
         db_path.write_bytes(database)
         return list_chunks(db_path)
+
+
+def _had_graph_rows(members: dict[str, MemberData]) -> bool:
+    database = members["knowledge/vectors.db"]
+    if not isinstance(database, bytes):
+        return False
+    with tempfile.TemporaryDirectory() as temporary:
+        db_path = Path(temporary) / "vectors.db"
+        db_path.write_bytes(database)
+        return graph_row_count(db_path) > 0
 
 
 def _rewrite(
@@ -302,7 +312,8 @@ def _rewrite(
             outgoing["manifest.json"] = updated.dumps()
     if SIGNATURE in members and sign_key is None:
         print("warning: dropped the input signature", file=sys.stderr)
-    print("warning: graph tables were cleared because knowledge changed", file=sys.stderr)
+    if _had_graph_rows(members):
+        print("warning: graph tables were cleared because knowledge changed", file=sys.stderr)
     checksums = checksum_document(outgoing)
     outgoing[CHECKSUMS] = checksums
     if sign_key is not None:

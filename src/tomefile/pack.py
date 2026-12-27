@@ -109,7 +109,7 @@ def pack_tome(
         if sign_key is None:
             print("warning: dropped the input signature", file=sys.stderr)
     manifest = parse_manifest(members["manifest.json"])
-    if source.suffix.lower() not in {".tome", ".tbox"}:
+    if source.suffix.lower() != ".tome":
         raise tome_error(
             "pack the .tome",
             "pack requires a .tome",

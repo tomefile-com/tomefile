@@ -22,7 +22,7 @@ from tomefile.signing import verify_signature
 
 
 def install_graph(source: Path, graph_file: Path, output: Path, config_root: Path, key: bytes | None = None) -> None:
-    if source.suffix.lower() not in {".tome", ".tbox"}:
+    if source.suffix.lower() != ".tome":
         raise tome_error(
             "install the graph",
             "graph input must be a .tome",
