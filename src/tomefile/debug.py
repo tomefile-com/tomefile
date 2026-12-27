@@ -74,6 +74,7 @@ def serve_ready(
     rerank: bool,
     candidates: int,
     graph: bool,
+    hybrid: bool = False,
 ) -> None:
     banner("serve --debug")
     field("file", file)
@@ -83,6 +84,7 @@ def serve_ready(
     field("top_k", top_k)
     field("reranker", f"on  candidates {candidates}" if rerank else "off")
     field("graph", "on" if graph else "off")
+    field("hybrid", "on" if hybrid else "off")
     emit("  traces go to stderr, one block per request")
 
 
@@ -101,6 +103,26 @@ def rag_off() -> None:
 
 def vector_hits(rows: list[dict[str, object]]) -> None:
     banner(f"📚 vector  {len(rows)} hits")
+    if not rows:
+        emit("  (none)")
+        return
+    for rank, row in enumerate(rows, start=1):
+        chunk_line(
+            rank,
+            chunk_id=row.get("id"),
+            source=str(row["source"]),
+            start=row["start"],
+            end=row["end"],
+            text=str(row["text"]),
+            distance=row.get("distance"),
+        )
+
+
+def keyword_hits(path, query: str, limit: int) -> None:
+    from tomefile.database import keyword_search
+
+    rows = keyword_search(path, query, limit)
+    banner(f"🔤 keyword  {len(rows)} hits")
     if not rows:
         emit("  (none)")
         return

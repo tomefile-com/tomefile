@@ -48,6 +48,7 @@ def test_studio_inspects_chunks(tmp_path: Path) -> None:
     body = response.json()
     assert body["id"] == "com.example.handbook"
     assert body["chunks"] == 1
+    assert body["keyword_index"] is True
     assert body["chunk_rows"][0]["text"] == "alpha knowledge about leave."
     assert body["sources"][0]["source"] == "handbook.txt"
 

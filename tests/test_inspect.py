@@ -32,6 +32,7 @@ def test_inspect_reports_counts_for_a_tome(tmp_path: Path) -> None:
     assert "characters: 29" in lines
     assert "graph_nodes: 0" in lines
     assert "graph_edges: 0" in lines
+    assert "keyword_index: yes" in lines
     assert "source: handbook.txt chunks=1 characters=29" in lines
     assert any(line.startswith("member: knowledge/vectors.db ") for line in lines)
 

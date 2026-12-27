@@ -109,10 +109,11 @@ Serve opens a file that was already built. It starts the local chat and the Open
 tomefile serve handbook.tome --llm ./chat.gguf --port 8080 -ngl 99 -t 8
 tomefile serve handbook.tome --top-k 8 --system-prompt $'Answer only from the context.\n\n{context}\n\nQuestion: {query}'
 tomefile serve handbook.tome --require-signature --key company.key
+tomefile serve handbook.tome --hybrid
 tomefile serve handbook.tome --no-ui
 ```
 
-`serve` listens on `localhost` only. The chat UI is at `/`. `--no-ui` turns it off. `-ngl` and `-t` go to every `llama-server` worker.
+`serve` listens on `localhost` only. The chat UI is at `/`. `--no-ui` turns it off. `-ngl` and `-t` go to every `llama-server` worker. `--hybrid` fuses vector search with keyword search for exact codes, names, and identifiers. It is off by default.
 
 </details>
 

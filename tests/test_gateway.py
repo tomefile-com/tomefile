@@ -115,6 +115,7 @@ def test_ui_and_status_are_served(tmp_path: Path) -> None:
     assert body["id"] == "com.example.handbook"
     assert body["rag"] is True
     assert body["chunks"] == 1
+    assert body["hybrid"] is False
     assert body["models"]["embed"] == "BAAI/bge-small-en-v1.5"
 
 

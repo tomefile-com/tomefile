@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import sqlite3
 import struct
 from pathlib import Path
@@ -77,6 +78,7 @@ def create_database(
             [(chunk.id, _serialize(vector)) for chunk, vector in zip(chunks, vectors)],
         )
         _create_graph_tables(connection)
+        _create_fts(connection)
         connection.commit()
         connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         connection.commit()
@@ -160,7 +162,7 @@ def database_stats(path: Path) -> dict[str, object]:
             for row in connection.execute(
                 """
                 SELECT name FROM sqlite_master
-                WHERE type = 'table' AND name IN ('graph_nodes', 'graph_edges')
+                WHERE type = 'table' AND name IN ('graph_nodes', 'graph_edges', 'chunks_fts')
                 """
             )
         }
@@ -182,6 +184,7 @@ def database_stats(path: Path) -> dict[str, object]:
         "sources": [(row[0], int(row[1]), int(row[2])) for row in sources],
         "graph_nodes": None if nodes is None else int(nodes),
         "graph_edges": None if edges is None else int(edges),
+        "keyword_index": "chunks_fts" in names,
     }
 
 
@@ -258,8 +261,14 @@ def retrieve(
     k: int,
     *,
     use_graph: bool,
+    use_hybrid: bool = False,
+    query: str = "",
 ) -> tuple[list[dict[str, object]], bool]:
     rows = search(path, vector, k)
+    if use_hybrid:
+        keyword = keyword_search(path, query, k)
+        if keyword:
+            rows = fuse_rrf(rows, keyword, k)
     if not use_graph:
         return rows, False
     extra = expand_graph(path, [int(row["id"]) for row in rows], k)
@@ -296,6 +305,88 @@ def expand_graph(path: Path, seed_ids: list[int], limit: int) -> list[dict[str, 
         {"id": row[0], "text": row[1], "source": row[2], "start": row[3], "end": row[4]}
         for row in rows
     ]
+
+
+def has_fts(path: Path) -> bool:
+    connection = _connect(path, readonly=True)
+    try:
+        row = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'chunks_fts'"
+        ).fetchone()
+    finally:
+        connection.close()
+    return row is not None
+
+
+def keyword_search(path: Path, query: str, k: int) -> list[dict[str, object]]:
+    match = fts_query(query)
+    if match is None or k < 1 or not has_fts(path):
+        return []
+    connection = _connect(path, readonly=True)
+    try:
+        rows = connection.execute(
+            """
+            SELECT c.id, c.text, c.source, c.start, c."end", bm25(chunks_fts)
+            FROM chunks_fts
+            JOIN chunks AS c ON c.id = chunks_fts.rowid
+            WHERE chunks_fts MATCH ?
+            ORDER BY bm25(chunks_fts)
+            LIMIT ?
+            """,
+            (match, k),
+        ).fetchall()
+    except sqlite3.Error:
+        return []
+    finally:
+        connection.close()
+    return [
+        {
+            "id": row[0],
+            "text": row[1],
+            "source": row[2],
+            "start": row[3],
+            "end": row[4],
+            "distance": row[5],
+        }
+        for row in rows
+    ]
+
+
+def fuse_rrf(
+    left: list[dict[str, object]],
+    right: list[dict[str, object]],
+    k: int,
+) -> list[dict[str, object]]:
+    scores: dict[int, float] = {}
+    rows: dict[int, dict[str, object]] = {}
+    for ranking in (left, right):
+        for rank, row in enumerate(ranking, start=1):
+            chunk_id = int(row["id"])
+            scores[chunk_id] = scores.get(chunk_id, 0.0) + 1.0 / (60 + rank)
+            rows[chunk_id] = row
+    ordered = sorted(scores, key=lambda chunk_id: (-scores[chunk_id], chunk_id))
+    return [rows[chunk_id] for chunk_id in ordered[:k]]
+
+
+def fts_query(text: str) -> str | None:
+    tokens = [
+        token
+        for token in re.findall(r"\w+", text, flags=re.UNICODE)
+        if len(token) >= 3 or token.isdigit()
+    ]
+    if not tokens:
+        return None
+    unique: list[str] = []
+    seen: set[str] = set()
+    for token in tokens:
+        key = token.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append('"' + token.replace('"', '""') + '"')
+        if len(unique) == 24:
+            break
+    return " OR ".join(unique)
 
 
 def search(path: Path, vector: list[float], k: int) -> list[dict[str, object]]:
@@ -344,6 +435,21 @@ def _connect(path: Path, *, readonly: bool) -> sqlite3.Connection:
             "retrieval cannot run without that database",
         ) from exc
     return connection
+
+
+def _create_fts(connection: sqlite3.Connection) -> None:
+    connection.execute(
+        """
+        CREATE VIRTUAL TABLE chunks_fts USING fts5(
+          text,
+          source,
+          content='chunks',
+          content_rowid='id',
+          tokenize='unicode61'
+        )
+        """
+    )
+    connection.execute("INSERT INTO chunks_fts(chunks_fts) VALUES ('rebuild')")
 
 
 def _create_graph_tables(connection: sqlite3.Connection) -> None:

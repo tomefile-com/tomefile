@@ -489,7 +489,8 @@ Question: {query}</textarea>
           ["Name", data.name], ["Id", data.id], ["Revision", data.revision],
           ["Signature", data.signature], ["Encryption", data.locked ? "locked" : data.encryption],
           ["Embed", data.embedding], ["Chat", data.chat], ["Rerank", data.rerank],
-          ["Chunks", data.locked ? "locked" : data.chunks], ["Sources", data.locked ? "locked" : data.sources_count]
+          ["Chunks", data.locked ? "locked" : data.chunks], ["Sources", data.locked ? "locked" : data.sources_count],
+          ["Keyword index", data.locked ? "locked" : (data.keyword_index ? "yes" : "no")]
         ];
         for (const [label, value] of rows) {
           const item = document.createElement("div");

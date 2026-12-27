@@ -25,12 +25,13 @@ def create_app(
     stream_tokens: Callable[[list[dict[str, str]], float | None], Iterator[str]],
     *,
     use_graph: bool = False,
+    use_hybrid: bool = False,
     rerank: RerankFn | None = None,
     trace: bool = False,
     ui: bool = True,
 ) -> FastAPI:
     app = FastAPI()
-    status = _status(manifest, db_path, rerank is not None, use_graph)
+    status = _status(manifest, db_path, rerank is not None, use_graph, use_hybrid)
 
     if ui:
         @app.get("/", response_class=HTMLResponse)
@@ -97,9 +98,13 @@ def create_app(
                     vector,
                     fetch_k,
                     use_graph=False,
+                    use_hybrid=use_hybrid,
+                    query=query,
                 )
                 if trace:
                     debug.vector_hits(rows)
+                    if use_hybrid:
+                        debug.keyword_hits(db_path, query, fetch_k)
                 if rerank is not None and rows:
                     ranked = _rerank_hits(rerank, query, [str(row["text"]) for row in rows], len(rows))
                     if trace:
@@ -333,7 +338,13 @@ def _models(manifest: Manifest, rerank_on: bool) -> dict[str, object]:
     }
 
 
-def _status(manifest: Manifest, db_path: Path, rerank_on: bool, graph_on: bool) -> dict[str, object]:
+def _status(
+    manifest: Manifest,
+    db_path: Path,
+    rerank_on: bool,
+    graph_on: bool,
+    hybrid_on: bool,
+) -> dict[str, object]:
     chunks = chunk_count(db_path)
     return {
         "name": manifest.name,
@@ -342,6 +353,7 @@ def _status(manifest: Manifest, db_path: Path, rerank_on: bool, graph_on: bool) 
         "chunks": chunks,
         "rag": chunks > 0,
         "graph": graph_on,
+        "hybrid": hybrid_on,
         "models": _models(manifest, rerank_on and chunks > 0),
     }
 

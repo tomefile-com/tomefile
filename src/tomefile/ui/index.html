@@ -181,7 +181,9 @@
       document.getElementById("chat").textContent = status.models.chat || "—";
       document.getElementById("embed").textContent = status.models.embed || "—";
       document.getElementById("rerank").textContent = status.models.rerank || "off";
-      document.getElementById("rag").textContent = status.rag ? status.chunks + " chunks" : "RAG off";
+      document.getElementById("rag").textContent = status.rag
+        ? status.chunks + " chunks" + (status.hybrid ? " · hybrid" : "")
+        : "RAG off";
     }
 
     form.addEventListener("submit", async (event) => {

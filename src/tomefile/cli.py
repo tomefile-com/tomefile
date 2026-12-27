@@ -613,6 +613,7 @@ def serve(
     threads: int | None = typer.Option(None, "--threads", "-t"),
     require_signature: bool = typer.Option(False, "--require-signature"),
     graph: bool = typer.Option(False, "--graph"),
+    hybrid: bool = typer.Option(False, "--hybrid"),
     top_k: int | None = typer.Option(None, "--top-k"),
     query_prefix: str | None = typer.Option(None, "--query-prefix"),
     reranker: Path | None = typer.Option(None, "--reranker", exists=True, dir_okay=False),
@@ -712,6 +713,14 @@ def serve(
                 from tomefile.term import warn
 
                 warn("--graph set but this file has no graph tables; using vectors")
+        if hybrid:
+            from tomefile.database import has_fts
+
+            if not has_fts(prepared.db_path):
+                from tomefile.term import warn
+
+                warn("--hybrid set but this file has no keyword index; using vectors")
+                hybrid = False
         if debug:
             from tomefile.debug import serve_ready
 
@@ -726,6 +735,7 @@ def serve(
                 rerank=rerank_fn is not None,
                 candidates=prepared.manifest.retrieve_candidates,
                 graph=graph,
+                hybrid=hybrid,
             )
         gateway = create_app(
             prepared.manifest,
@@ -734,6 +744,7 @@ def serve(
             upstream.complete,
             upstream.stream,
             use_graph=graph,
+            use_hybrid=hybrid,
             rerank=rerank_fn,
             trace=debug,
             ui=ui,
