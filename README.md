@@ -57,9 +57,12 @@ Point Open WebUI, Continue, or any OpenAI client at `http://localhost:8080/v1`.
 
 ```bash
 tomefile inspect handbook.tome
+tomefile studio
 tomefile add handbook.tome ./docs/new.md --output handbook.tome
 tomefile remove handbook.tome docs/new.md --output handbook.tome
 ```
+
+`studio` opens a local builder and inspector at `http://localhost:8090/`.
 
 <details>
 <summary>Build options</summary>

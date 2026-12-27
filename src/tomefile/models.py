@@ -111,6 +111,24 @@ def cached_model(cache_root: Path, digest: str) -> Path | None:
     return dest
 
 
+def list_cached_models(cache_root: Path) -> list[dict[str, object]]:
+    folder = cache_root / "models"
+    if not folder.is_dir():
+        return []
+    rows: list[dict[str, object]] = []
+    for path in sorted(folder.glob("*.gguf")):
+        digest = path.stem
+        rows.append(
+            {
+                "path": str(path),
+                "name": remembered_name(cache_root, digest),
+                "sha256": digest,
+                "bytes": path.stat().st_size,
+            }
+        )
+    return rows
+
+
 def remembered_name(cache_root: Path, digest: str) -> str:
     path = cache_root / "models" / f"{digest}.name"
     if path.is_file():

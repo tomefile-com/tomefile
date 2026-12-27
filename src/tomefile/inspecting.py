@@ -19,6 +19,100 @@ LOADED = {CHECKSUMS, SIGNATURE, "manifest.json", DATABASE, LOCKED}
 
 
 def inspect_archive(path: Path, *, chunks: bool = False, key: bytes | None = None, styled: bool = False) -> str:
+    opened = _inspect_open(path, key=key, chunks=chunks)
+    if opened["locked"]:
+        report = _locked_report(
+            path,
+            int(opened["bytes"]),
+            str(opened["sha256"]),
+            opened["sizes"],
+            opened["small"],
+            opened["manifest"],
+        )
+        return _style_report(report) if styled else report
+    report = _report(
+        path,
+        int(opened["bytes"]),
+        str(opened["sha256"]),
+        opened["sizes"],
+        opened["small"],
+        opened["manifest"],
+        opened["stats"],
+        opened["chunk_rows"],
+    )
+    return _style_report(report) if styled else report
+
+
+def inspect_archive_data(path: Path, *, chunks: bool = True, key: bytes | None = None) -> dict[str, object]:
+    opened = _inspect_open(path, key=key, chunks=chunks)
+    manifest = opened["manifest"]
+    assert isinstance(manifest, Manifest)
+    sizes = opened["sizes"]
+    assert isinstance(sizes, dict)
+    body: dict[str, object] = {
+        "file": path.name,
+        "path": str(path),
+        "bytes": opened["bytes"],
+        "sha256": opened["sha256"],
+        "type": manifest.type,
+        "id": manifest.id,
+        "name": manifest.name,
+        "revision": manifest.revision,
+        "signature": _signature(opened["small"]),
+        "encryption": "aes-256-gcm" if manifest.encrypted else "none",
+        "locked": opened["locked"],
+        "embedding": manifest.embedding_id,
+        "dimensions": manifest.dimensions,
+        "embed": _model(manifest.embed),
+        "chat": _model(manifest.chat),
+        "rerank": _model(manifest.rerank),
+        "members": [{"name": name, "bytes": sizes[name][0]} for name in sorted(sizes)],
+    }
+    if opened["locked"]:
+        return body
+    stats = opened["stats"]
+    assert isinstance(stats, dict)
+    sources = stats["sources"]
+    assert isinstance(sources, list)
+    body.update(
+        {
+            "metric": manifest.metric,
+            "query_prefix": manifest.query_prefix,
+            "passage_prefix": manifest.passage_prefix,
+            "chunks": stats["chunks"],
+            "sources_count": len(sources),
+            "characters": stats["characters"],
+            "graph_nodes": stats["graph_nodes"],
+            "graph_edges": stats["graph_edges"],
+            "chunk_size": manifest.chunk_size,
+            "chunk_overlap": manifest.chunk_overlap,
+            "top_k": manifest.retrieve_top_k,
+            "rerank_candidates": manifest.retrieve_candidates,
+            "rerank_id": manifest.rerank_id,
+            "knowledge": _grant(manifest.knowledge),
+            "embed_license": _grant(manifest.embed_license),
+            "builder": f"{manifest.builder} {manifest.builder_version}",
+            "chunker": manifest.chunker,
+            "recommended_llm": manifest.recommended_llm,
+            "system_prompt": manifest.system_prompt,
+            "sources": [
+                {"source": source, "chunks": count, "characters": characters}
+                for source, count, characters in sources
+            ],
+            "chunk_rows": [
+                {"id": chunk_id, "source": source, "start": start, "end": end, "text": text}
+                for chunk_id, source, start, end, text in opened["chunk_rows"]
+            ],
+        }
+    )
+    if manifest.chat_license is not None:
+        body["chat_license"] = _grant(manifest.chat_license)
+    if manifest.rerank_license is not None:
+        body["rerank_license"] = _grant(manifest.rerank_license)
+    return body
+
+
+def _inspect_open(path: Path, *, key: bytes | None, chunks: bool) -> dict[str, object]:
     archive_sha = sha256_file(path)
     size = path.stat().st_size
     sizes, small = _read_archive(path)
@@ -54,15 +148,26 @@ def inspect_archive(path: Path, *, chunks: bool = False, key: bytes | None = Non
             "inspect reports the manifest",
         )
     manifest = parse_manifest(small["manifest.json"])
+    opened: dict[str, object] = {
+        "bytes": size,
+        "sha256": archive_sha,
+        "sizes": sizes,
+        "small": small,
+        "manifest": manifest,
+        "locked": False,
+        "stats": {},
+        "chunk_rows": [],
+    }
     if manifest.encrypted and key is None:
-        report = _locked_report(path, size, archive_sha, sizes, small, manifest)
-        return _style_report(report) if styled else report
+        opened["locked"] = True
+        return opened
     from tomefile.crypto import unlock_database
 
     database = unlock_database(small, key, encrypted=manifest.encrypted)
     stats, chunk_rows = _stats(database, chunks=chunks)
-    report = _report(path, size, archive_sha, sizes, small, manifest, stats, chunk_rows)
-    return _style_report(report) if styled else report
+    opened["stats"] = stats
+    opened["chunk_rows"] = chunk_rows
+    return opened
 
 
 def _read_archive(path: Path) -> tuple[dict[str, tuple[int, str]], dict[str, bytes]]:

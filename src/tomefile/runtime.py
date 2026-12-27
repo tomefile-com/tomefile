@@ -19,8 +19,8 @@ def find_llama_server() -> list[str]:
     return find_llama()
 
 
-def choose_port(requested: int | None) -> int:
-    preferred = 8080 if requested is None else requested
+def choose_port(requested: int | None, default: int = 8080) -> int:
+    preferred = default if requested is None else requested
     if _can_bind(preferred):
         return preferred
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:

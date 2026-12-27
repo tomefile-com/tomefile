@@ -549,6 +549,25 @@ def inspect(
 
 
 @app.command()
+def studio(
+    port: int | None = typer.Option(None, "--port"),
+) -> None:
+    """Open the local builder and inspector."""
+    from tomefile.runtime import choose_port
+    from tomefile.studio import create_studio_app
+    from tomefile.term import ready
+
+    bind = choose_port(port, default=8090)
+    typer.echo(ready(f"http://127.0.0.1:{bind}/"))
+    uvicorn.run(
+        create_studio_app(_cache_root(), _config_root()),
+        host="127.0.0.1",
+        port=bind,
+        log_level="info",
+    )
+
+
+@app.command()
 def serve(
     file: Path = typer.Argument(..., exists=True, dir_okay=False),
     llm: Path | None = typer.Option(None, "--llm", exists=True, dir_okay=False),

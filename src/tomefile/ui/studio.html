@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tomefile Studio</title>
+  <style>
+    :root {
+      --bg: #141210;
+      --panel: #1c1916;
+      --line: #2c2722;
+      --text: #efe8dc;
+      --muted: #9a9084;
+      --accent: #d7a15f;
+      --bad: #c46b5a;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text); font: 15px/1.5 "Iowan Old Style", "Palatino Linotype", Palatino, serif; }
+    header { display: flex; justify-content: space-between; align-items: end; gap: 16px; padding: 22px 28px 16px; border-bottom: 1px solid var(--line); }
+    header h1 { margin: 0; font-size: 24px; }
+    header p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+    nav { display: flex; gap: 8px; }
+    nav button, .ghost { background: transparent; color: var(--text); border: 1px solid var(--line); }
+    nav button.on { background: var(--accent); color: #1a140c; border-color: var(--accent); }
+    main { padding: 22px 28px 40px; }
+    section { display: none; }
+    section.on { display: block; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 16px; }
+    .field { position: relative; display: grid; gap: 6px; }
+    .field.wide, .wide { grid-column: 1 / -1; }
+    .caption { display: flex; align-items: center; gap: 6px; color: var(--muted); font: 12px/1.3 ui-sans-serif, system-ui, sans-serif; letter-spacing: .03em; text-transform: uppercase; }
+    input, textarea, select { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); font: 15px/1.4 "Iowan Old Style", Palatino, serif; }
+    textarea { min-height: 88px; resize: vertical; }
+    .row { display: flex; gap: 8px; }
+    .row input { flex: 1; }
+    button { border: 0; border-radius: 10px; padding: 10px 14px; background: var(--accent); color: #1a140c; font: 600 13px ui-sans-serif, system-ui, sans-serif; cursor: pointer; }
+    button:disabled { opacity: .5; cursor: default; }
+    .hint { width: 16px; height: 16px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: transparent; color: var(--muted); font: 600 10px/14px ui-sans-serif, system-ui, sans-serif; }
+    .hint:hover, .field.open .hint { color: var(--accent); border-color: var(--accent); }
+    .tip { display: none; position: absolute; z-index: 5; top: 22px; left: 0; max-width: 320px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: #221e1a; color: var(--text); font: 13px/1.45 ui-sans-serif, system-ui, sans-serif; box-shadow: 0 10px 30px rgba(0,0,0,.28); }
+    .field.open .tip, .caption:hover ~ .tip { display: block; }
+    .checks { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+    .checks .field { display: flex; align-items: center; gap: 8px; }
+    .checks .caption { text-transform: none; letter-spacing: 0; color: var(--text); font: 14px/1.3 ui-sans-serif, system-ui, sans-serif; }
+    .checks input { width: auto; }
+    details.group { margin-top: 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+    details.group > summary { cursor: pointer; padding: 12px 14px; color: var(--accent); font: 13px/1.4 ui-sans-serif, system-ui, sans-serif; }
+    details.group .grid { padding: 0 14px 14px; }
+    pre, .card, .chunk { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+    pre { padding: 14px; overflow: auto; white-space: pre-wrap; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .card { padding: 14px 16px; margin-top: 14px; }
+    .meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 16px; }
+    .meta span { display: block; color: var(--muted); font: 11px/1.3 ui-sans-serif, system-ui, sans-serif; text-transform: uppercase; letter-spacing: .04em; }
+    .chunk { margin-top: 10px; padding: 10px 12px; border-left: 2px solid var(--accent); }
+    .chunk b { display: block; color: var(--muted); font: 12px/1.4 ui-sans-serif, system-ui, sans-serif; margin-bottom: 4px; }
+    .err { color: var(--bad); white-space: pre-wrap; }
+    .ok { color: var(--accent); }
+    table { width: 100%; border-collapse: collapse; }
+    td, th { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); font: 13px/1.4 ui-sans-serif, system-ui, sans-serif; }
+    #browser { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: none; place-items: center; }
+    #browser.on { display: grid; }
+    .modal { width: min(720px, 92vw); max-height: 80vh; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 16px; padding: 16px; }
+    .entry { display: flex; justify-content: space-between; gap: 12px; padding: 8px 4px; border-bottom: 1px solid var(--line); cursor: pointer; }
+    @media (max-width: 800px) {
+      header, main { padding-left: 16px; padding-right: 16px; }
+      .grid { grid-template-columns: 1fr; }
+      header { flex-direction: column; align-items: start; }
+      .tip { max-width: none; right: 0; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Tomefile Studio</h1>
+      <p>Build a .tome, or inspect one that already exists.</p>
+    </div>
+    <nav>
+      <button class="on" data-tab="build">Build</button>
+      <button data-tab="inspect">Inspect</button>
+      <button data-tab="models">Models</button>
+    </nav>
+  </header>
+  <main>
+    <section id="build" class="on">
+      <div class="grid">
+        <div class="field wide">
+          <span class="caption">Documents folder <button type="button" class="hint" aria-label="About documents folder">i</button></span>
+          <div class="row"><input id="input_dir"><button class="ghost" data-browse="input_dir" data-kind="dir">Browse</button></div>
+          <span class="tip">Folder of UTF-8 .txt and .md files. Studio searches subfolders. Other files are skipped. An empty folder writes a model-only .tome.</span>
+        </div>
+        <div class="field">
+          <span class="caption">Package id <button type="button" class="hint" aria-label="About package id">i</button></span>
+          <input id="package_id" placeholder="com.example.handbook">
+          <span class="tip">Stable identity of this knowledge file. Reverse-DNS, lowercase. Example: com.example.handbook or lira.oblak. Letters, digits, dots, and hyphens.</span>
+        </div>
+        <div class="field">
+          <span class="caption">Output .tome <button type="button" class="hint" aria-label="About output">i</button></span>
+          <div class="row"><input id="output" placeholder="handbook.tome"><button class="ghost" data-browse="output" data-kind="save">Browse</button></div>
+          <span class="tip">Where to write the archive. The path must end in .tome. If the file already exists with the same package id, the revision goes up.</span>
+        </div>
+        <div class="field wide">
+          <span class="caption">Embedder GGUF <button type="button" class="hint" aria-label="About embedder">i</button></span>
+          <div class="row"><input id="embedder"><button class="ghost" data-browse="embedder" data-kind="gguf">Browse</button></div>
+          <span class="tip">Local embedding model file. serve later needs this same model. A different GGUF with the same vector size will retrieve the wrong chunks.</span>
+        </div>
+        <div class="field">
+          <span class="caption">Embedder id <button type="button" class="hint" aria-label="About embedder id">i</button></span>
+          <input id="embedder_id" placeholder="intfloat/multilingual-e5-small">
+          <span class="tip">Name stored in the manifest, often the Hugging Face id. Example: intfloat/multilingual-e5-small. serve does not download a model from this name.</span>
+        </div>
+        <div class="field">
+          <span class="caption">Embedder license <button type="button" class="hint" aria-label="About embedder license">i</button></span>
+          <input id="embedder_license" placeholder="mit">
+          <span class="tip">Short license name written into the file. Example: mit or apache-2.0.</span>
+        </div>
+        <div class="field">
+          <span class="caption">Query prefix <button type="button" class="hint" aria-label="About query prefix">i</button></span>
+          <input id="query_prefix" placeholder="query: ">
+          <span class="tip">Text added in front of the question at search time. E5 models need query: with the trailing space. Leave empty for BGE-M3.</span>
+        </div>
+        <div class="field">
+          <span class="caption">Passage prefix <button type="button" class="hint" aria-label="About passage prefix">i</button></span>
+          <input id="passage_prefix" placeholder="passage: ">
+          <span class="tip">Text added in front of each chunk while indexing. E5 models need passage: with the trailing space. Leave empty for BGE-M3. This must match how the embedder was trained.</span>
+        </div>
+        <div class="checks wide">
+          <div class="field">
+            <label class="caption"><input id="embed_model" type="checkbox" checked> Embed the embedder in the file</label>
+            <button type="button" class="hint" aria-label="About embedding the model">i</button>
+            <span class="tip">Puts the embedder GGUF inside the .tome so another machine can open the file alone. Leave this on when you will copy the file elsewhere.</span>
+          </div>
+        </div>
+      </div>
+
+      <details class="group">
+        <summary>Chat and reranker</summary>
+        <div class="grid">
+          <div class="field wide">
+            <span class="caption">Chat GGUF <button type="button" class="hint" aria-label="About chat model">i</button></span>
+            <div class="row"><input id="llm"><button class="ghost" data-browse="llm" data-kind="gguf">Browse</button></div>
+            <span class="tip">Optional chat model packed into the file. If you leave this empty, serve needs --llm later.</span>
+          </div>
+          <div class="field">
+            <span class="caption">Chat license <button type="button" class="hint" aria-label="About chat license">i</button></span>
+            <input id="chat_license" placeholder="gemma">
+            <span class="tip">Required when a chat model is packed. Example: gemma.</span>
+          </div>
+          <div class="field">
+            <span class="caption">Name <button type="button" class="hint" aria-label="About name">i</button></span>
+            <input id="name">
+            <span class="tip">Display name for GET /v1/models. If empty, Studio uses the last part of the package id.</span>
+          </div>
+          <div class="field wide">
+            <span class="caption">Reranker GGUF <button type="button" class="hint" aria-label="About reranker">i</button></span>
+            <div class="row"><input id="reranker"><button class="ghost" data-browse="reranker" data-kind="gguf">Browse</button></div>
+            <span class="tip">Optional reranker packed into the file. After vector search it reorders the candidate chunks.</span>
+          </div>
+          <div class="field">
+            <span class="caption">Rerank id <button type="button" class="hint" aria-label="About rerank id">i</button></span>
+            <input id="rerank_id" placeholder="BAAI/bge-reranker-v2-m3">
+            <span class="tip">Internal name stored in the manifest so serve knows which reranker the file expects. It can look like BAAI/bge-reranker-v2-m3, but it is a label, not a download.</span>
+          </div>
+          <div class="field">
+            <span class="caption">Rerank license <button type="button" class="hint" aria-label="About rerank license">i</button></span>
+            <input id="rerank_license" placeholder="apache-2.0">
+            <span class="tip">Required when a reranker is packed. Example: apache-2.0.</span>
+          </div>
+        </div>
+      </details>
+
+      <details class="group">
+        <summary>Retrieval and prompt</summary>
+        <div class="grid">
+          <div class="field">
+            <span class="caption">Top k <button type="button" class="hint" aria-label="About top k">i</button></span>
+            <input id="top_k" value="3">
+            <span class="tip">How many chunks go into the prompt. Integer 1 or higher. Default 3.</span>
+          </div>
+          <div class="field">
+            <span class="caption">Chunk size <button type="button" class="hint" aria-label="About chunk size">i</button></span>
+            <input id="chunk_size" value="500">
+            <span class="tip">Chunk window in characters. Default 500. Markdown tables stay in one chunk even if they are longer.</span>
+          </div>
+          <div class="field">
+            <span class="caption">Chunk overlap <button type="button" class="hint" aria-label="About chunk overlap">i</button></span>
+            <input id="chunk_overlap" value="0">
+            <span class="tip">Overlap between chunks in characters. Default 0. Must be smaller than chunk size.</span>
+          </div>
+          <div class="field">
+            <span class="caption">GPU layers <button type="button" class="hint" aria-label="About GPU layers">i</button></span>
+            <input id="gpu_layers" placeholder="optional">
+            <span class="tip">Passed to llama-server as -ngl while building. Leave empty to let llama.cpp decide.</span>
+          </div>
+          <div class="field">
+            <span class="caption">Threads <button type="button" class="hint" aria-label="About threads">i</button></span>
+            <input id="threads" placeholder="optional">
+            <span class="tip">Passed to llama-server as -t while building. Leave empty for the default.</span>
+          </div>
+          <div class="field wide">
+            <span class="caption">System prompt <button type="button" class="hint" aria-label="About system prompt">i</button></span>
+            <textarea id="system_prompt">Answer using the context: {context}
+
+Question: {query}</textarea>
+            <span class="tip">Stored in the file and used by serve. Must contain both {context} and {query}.</span>
+          </div>
+        </div>
+      </details>
+
+      <details class="group">
+        <summary>Encryption and signing</summary>
+        <div class="grid">
+          <div class="field">
+            <span class="caption">Key file <button type="button" class="hint" aria-label="About key file">i</button></span>
+            <div class="row"><input id="key"><button class="ghost" data-browse="key" data-kind="file">Browse</button></div>
+            <span class="tip">Company key from tomefile keygen. Encrypts the knowledge database with AES-256-GCM. The key is not stored in the .tome. serve later needs the same file.</span>
+          </div>
+          <div class="field">
+            <span class="caption">Sign key <button type="button" class="hint" aria-label="About sign key">i</button></span>
+            <div class="row"><input id="sign"><button class="ghost" data-browse="sign" data-kind="file">Browse</button></div>
+            <span class="tip">Ed25519 private key from tomefile sign-keygen. Signs the archive so a recipient can check who published it.</span>
+          </div>
+          <div class="field">
+            <span class="caption">Signer <button type="button" class="hint" aria-label="About signer">i</button></span>
+            <input id="signer" placeholder="com.example">
+            <span class="tip">Publisher name written into the signature. Reverse-DNS, like com.example. If empty, Studio uses the first two labels of the package id.</span>
+          </div>
+        </div>
+      </details>
+
+      <p id="docsHint" class="ok"></p>
+      <pre id="command">Fill the required fields to see the CLI command.</pre>
+      <p><button id="runBuild">Build .tome</button></p>
+      <p id="buildStatus"></p>
+    </section>
+
+    <section id="inspect">
+      <div class="grid">
+        <div class="field wide">
+          <span class="caption">.tome file <button type="button" class="hint" aria-label="About tome file">i</button></span>
+          <div class="row"><input id="tome"><button class="ghost" data-browse="tome" data-kind="tome">Browse</button></div>
+          <span class="tip">Existing .tome archive. Inspect checks hashes and shows models, sources, and chunks. No model is started.</span>
+        </div>
+      </div>
+      <details class="group">
+        <summary>Encrypted file</summary>
+        <div class="grid">
+          <div class="field wide">
+            <span class="caption">Key file <button type="button" class="hint" aria-label="About inspect key">i</button></span>
+            <div class="row"><input id="inspect_key"><button class="ghost" data-browse="inspect_key" data-kind="file">Browse</button></div>
+            <span class="tip">Needed only if the file was built with a company key. Without it, inspect can show the manifest but not the chunks.</span>
+          </div>
+        </div>
+      </details>
+      <p><button id="runInspect">Inspect</button></p>
+      <div id="inspectOut"></div>
+    </section>
+
+    <section id="models">
+      <p>GGUF files already in <code>~/.cache/tomefile/models</code>.</p>
+      <div id="modelsOut"></div>
+    </section>
+  </main>
+
+  <div id="browser">
+    <div class="modal">
+      <div class="row">
+        <button class="ghost" id="browseHome">Home</button>
+        <button class="ghost" id="browseCwd">Project</button>
+        <button class="ghost" id="browseUp">Up</button>
+        <button class="ghost" id="browseClose">Close</button>
+      </div>
+      <p id="browsePath"></p>
+      <div id="browseList"></div>
+    </div>
+  </div>
+
+  <script>
+    const fields = [
+      "input_dir","package_id","output","embedder","embedder_id","embedder_license",
+      "query_prefix","passage_prefix","llm","chat_license","name","reranker","rerank_id",
+      "rerank_license","top_k","chunk_size","chunk_overlap","gpu_layers","threads",
+      "key","sign","signer","system_prompt"
+    ];
+    let browseTarget = null;
+    let browseKind = "file";
+    let browseState = null;
+
+    function $(id) { return document.getElementById(id); }
+    function formBody() {
+      const body = {};
+      for (const id of fields) body[id] = $(id).value;
+      body.embed_model = $("embed_model").checked;
+      return body;
+    }
+    async function api(url, options) {
+      const response = await fetch(url, options);
+      const data = await response.json();
+      if (!response.ok) throw new Error((data.error && data.error.message) || "Request failed");
+      return data;
+    }
+
+    document.querySelectorAll(".hint").forEach((button) => {
+      button.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const field = button.closest(".field");
+        const open = field.classList.contains("open");
+        document.querySelectorAll(".field.open").forEach((item) => item.classList.remove("open"));
+        if (!open) field.classList.add("open");
+      });
+    });
+    document.addEventListener("click", () => {
+      document.querySelectorAll(".field.open").forEach((item) => item.classList.remove("open"));
+    });
+
+    document.querySelectorAll("nav button").forEach((button) => {
+      button.addEventListener("click", () => {
+        document.querySelectorAll("nav button").forEach((item) => item.classList.toggle("on", item === button));
+        document.querySelectorAll("main section").forEach((section) => section.classList.toggle("on", section.id === button.dataset.tab));
+        if (button.dataset.tab === "models") loadModels();
+      });
+    });
+
+    async function refreshCommand() {
+      try {
+        const data = await api("/api/command", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(formBody()) });
+        $("command").textContent = data.command;
+      } catch (err) {
+        $("command").textContent = String(err.message || err);
+      }
+    }
+    fields.forEach((id) => $(id).addEventListener("input", refreshCommand));
+    $("embed_model").addEventListener("change", refreshCommand);
+    $("input_dir").addEventListener("change", async () => {
+      try {
+        const data = await api("/api/docs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: $("input_dir").value }) });
+        const shown = data.files.slice(0, 4).join(", ");
+        const extra = data.count > 4 ? " +" + (data.count - 4) + " more" : "";
+        $("docsHint").textContent = data.count + " documents" + (shown ? ": " + shown + extra : "");
+      } catch (err) {
+        $("docsHint").textContent = "";
+      }
+    });
+
+    $("runBuild").addEventListener("click", async () => {
+      $("runBuild").disabled = true;
+      $("buildStatus").className = "";
+      $("buildStatus").textContent = "Building…";
+      try {
+        const started = await api("/api/build", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(formBody()) });
+        while (true) {
+          await new Promise((resolve) => setTimeout(resolve, 800));
+          const job = await api("/api/jobs/" + started.id);
+          if (job.state === "running") continue;
+          if (job.state === "done") {
+            $("buildStatus").className = "ok";
+            $("buildStatus").textContent = "Wrote " + job.output;
+          } else {
+            $("buildStatus").className = "err";
+            $("buildStatus").textContent = job.error;
+          }
+          break;
+        }
+      } catch (err) {
+        $("buildStatus").className = "err";
+        $("buildStatus").textContent = String(err.message || err);
+      } finally {
+        $("runBuild").disabled = false;
+      }
+    });
+
+    $("runInspect").addEventListener("click", async () => {
+      $("inspectOut").innerHTML = "";
+      try {
+        const data = await api("/api/inspect", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: $("tome").value, key: $("inspect_key").value }) });
+        const card = document.createElement("div");
+        card.className = "card";
+        const meta = document.createElement("div");
+        meta.className = "meta";
+        const rows = [
+          ["Name", data.name], ["Id", data.id], ["Revision", data.revision],
+          ["Signature", data.signature], ["Encryption", data.locked ? "locked" : data.encryption],
+          ["Embed", data.embedding], ["Chat", data.chat], ["Rerank", data.rerank],
+          ["Chunks", data.locked ? "locked" : data.chunks], ["Sources", data.locked ? "locked" : data.sources_count]
+        ];
+        for (const [label, value] of rows) {
+          const item = document.createElement("div");
+          item.innerHTML = "<span></span><strong></strong>";
+          item.querySelector("span").textContent = label;
+          item.querySelector("strong").textContent = value == null ? "—" : String(value);
+          meta.appendChild(item);
+        }
+        card.appendChild(meta);
+        $("inspectOut").appendChild(card);
+        if (data.sources) {
+          const sources = document.createElement("div");
+          sources.className = "card";
+          sources.innerHTML = "<strong>Sources</strong>";
+          for (const source of data.sources) {
+            const line = document.createElement("div");
+            line.textContent = source.source + " · " + source.chunks + " chunks · " + source.characters + " chars";
+            sources.appendChild(line);
+          }
+          $("inspectOut").appendChild(sources);
+        }
+        if (data.chunk_rows) {
+          for (const chunk of data.chunk_rows) {
+            const box = document.createElement("div");
+            box.className = "chunk";
+            const label = document.createElement("b");
+            label.textContent = chunk.source + "  " + chunk.start + "–" + chunk.end;
+            const text = document.createElement("div");
+            text.textContent = chunk.text;
+            box.appendChild(label);
+            box.appendChild(text);
+            $("inspectOut").appendChild(box);
+          }
+        }
+      } catch (err) {
+        $("inspectOut").innerHTML = "<p class='err'></p>";
+        $("inspectOut").firstChild.textContent = String(err.message || err);
+      }
+    });
+
+    async function loadModels() {
+      const data = await api("/api/models");
+      if (!data.models.length) {
+        $("modelsOut").innerHTML = "<p>No cached models yet. Build or serve a file once, or point at a local GGUF.</p>";
+        return;
+      }
+      const table = document.createElement("table");
+      table.innerHTML = "<tr><th>Name</th><th>Size</th><th>Path</th><th></th></tr>";
+      for (const model of data.models) {
+        const row = document.createElement("tr");
+        row.innerHTML = "<td></td><td></td><td></td><td></td>";
+        row.children[0].textContent = model.name;
+        row.children[1].textContent = Math.round(model.bytes / 1024 / 1024) + " MB";
+        row.children[2].textContent = model.path;
+        const use = document.createElement("button");
+        use.className = "ghost";
+        use.textContent = "Use as embedder";
+        use.addEventListener("click", () => {
+          $("embedder").value = model.path;
+          document.querySelector("nav button[data-tab=build]").click();
+          refreshCommand();
+        });
+        row.children[3].appendChild(use);
+        table.appendChild(row);
+      }
+      $("modelsOut").innerHTML = "";
+      $("modelsOut").appendChild(table);
+    }
+
+    async function openBrowser(path) {
+      try {
+        browseState = await api("/api/fs" + (path ? "?path=" + encodeURIComponent(path) : ""));
+      } catch (err) {
+        alert(String(err.message || err));
+        return;
+      }
+      $("browsePath").textContent = browseState.path;
+      $("browseList").innerHTML = "";
+      for (const entry of browseState.entries) {
+        const row = document.createElement("div");
+        row.className = "entry";
+        row.textContent = (entry.dir ? "▸ " : "") + entry.name;
+        row.addEventListener("click", () => {
+          if (entry.dir) openBrowser(entry.path);
+          else if (browseKind === "dir") return;
+          else {
+            $(browseTarget).value = entry.path;
+            $("browser").classList.remove("on");
+            $(browseTarget).dispatchEvent(new Event("change"));
+            refreshCommand();
+          }
+        });
+        $("browseList").appendChild(row);
+      }
+      if (browseKind === "dir") {
+        const pick = document.createElement("p");
+        const button = document.createElement("button");
+        button.textContent = "Use this folder";
+        button.addEventListener("click", () => {
+          $(browseTarget).value = browseState.path;
+          $("browser").classList.remove("on");
+          $(browseTarget).dispatchEvent(new Event("change"));
+          refreshCommand();
+        });
+        pick.appendChild(button);
+        $("browseList").prepend(pick);
+      }
+      $("browser").classList.add("on");
+    }
+
+    document.querySelectorAll("[data-browse]").forEach((button) => {
+      button.addEventListener("click", () => {
+        browseTarget = button.dataset.browse;
+        browseKind = button.dataset.kind;
+        openBrowser($(browseTarget).value || null);
+      });
+    });
+    $("browseHome").addEventListener("click", () => openBrowser(browseState.home));
+    $("browseCwd").addEventListener("click", () => openBrowser(browseState.cwd));
+    $("browseUp").addEventListener("click", () => openBrowser(browseState.parent));
+    $("browseClose").addEventListener("click", () => $("browser").classList.remove("on"));
+  </script>
+</body>
+</html>
