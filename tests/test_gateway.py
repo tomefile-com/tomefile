@@ -19,12 +19,12 @@ def _app(tmp_path: Path):
     )
     seen: list[list[dict[str, str]]] = []
 
-    def complete(messages: list[dict[str, str]], temperature: float | None) -> str:
+    def complete(messages: list[dict[str, str]], sampling: dict) -> str:
         seen.append(messages)
-        assert temperature == 0.2
+        assert sampling["temperature"] == 0.2
         return "Use the handbook."
 
-    def stream(messages: list[dict[str, str]], temperature: float | None):
+    def stream(messages: list[dict[str, str]], sampling: dict):
         seen.append(messages)
         yield "Use "
         yield "the handbook."
@@ -84,11 +84,11 @@ def test_custom_system_prompt_is_filled(tmp_path: Path) -> None:
     prepared.manifest.system_prompt = "Контекст:\n{context}\n\nПитай: {query}"
     seen: list[list[dict[str, str]]] = []
 
-    def complete(messages: list[dict[str, str]], temperature: float | None) -> str:
+    def complete(messages: list[dict[str, str]], sampling: dict) -> str:
         seen.append(messages)
         return "ok"
 
-    def stream(messages: list[dict[str, str]], temperature: float | None):
+    def stream(messages: list[dict[str, str]], sampling: dict):
         yield "ok"
 
     client = TestClient(create_app(prepared.manifest, prepared.db_path, fake_embed, complete, stream))
@@ -109,6 +109,10 @@ def test_ui_and_status_are_served(tmp_path: Path) -> None:
     assert "Tomefile" in page.text
     assert "/v1/chat/completions" in page.text
     assert "renderMarkdown" in page.text
+    assert "Generation" in page.text
+    assert 'id="temperature"' in page.text
+    assert 'id="max_tokens"' in page.text
+    assert 'id="top_p"' in page.text
     status = client.get("/api/status")
     assert status.status_code == 200
     body = status.json()
@@ -130,10 +134,10 @@ def test_no_ui_hides_the_chat_page(tmp_path: Path) -> None:
         require_chat=False,
     )
 
-    def complete(messages: list[dict[str, str]], temperature: float | None) -> str:
+    def complete(messages: list[dict[str, str]], sampling: dict) -> str:
         return "ok"
 
-    def stream(messages: list[dict[str, str]], temperature: float | None):
+    def stream(messages: list[dict[str, str]], sampling: dict):
         yield "ok"
 
     client = TestClient(create_app(prepared.manifest, prepared.db_path, fake_embed, complete, stream, ui=False))

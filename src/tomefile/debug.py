@@ -75,6 +75,7 @@ def serve_ready(
     candidates: int,
     graph: bool,
     hybrid: bool = False,
+    sampling: dict[str, int | float] | None = None,
 ) -> None:
     banner("serve --debug")
     field("file", file)
@@ -85,6 +86,8 @@ def serve_ready(
     field("reranker", f"on  candidates {candidates}" if rerank else "off")
     field("graph", "on" if graph else "off")
     field("hybrid", "on" if hybrid else "off")
+    if sampling:
+        field("sampling", " ".join(f"{key}={value}" for key, value in sampling.items()))
     emit("  traces go to stderr, one block per request")
 
 

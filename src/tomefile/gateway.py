@@ -13,25 +13,29 @@ from tomefile import debug
 from tomefile.database import chunk_count, expand_graph, retrieve
 from tomefile.errors import BadRequest, TomeError, UpstreamError, bad_request, upstream_error
 from tomefile.manifest import Manifest
+from tomefile.sampling import parse_sampling
 
 RerankFn = Callable[[str, list[str], int], list[int] | list[tuple[int, float | None]]]
+Sampling = dict[str, int | float]
 
 
 def create_app(
     manifest: Manifest,
     db_path: Path,
     embed: Callable[[str], list[float]],
-    complete: Callable[[list[dict[str, str]], float | None], str],
-    stream_tokens: Callable[[list[dict[str, str]], float | None], Iterator[str]],
+    complete: Callable[[list[dict[str, str]], Sampling], str],
+    stream_tokens: Callable[[list[dict[str, str]], Sampling], Iterator[str]],
     *,
     use_graph: bool = False,
     use_hybrid: bool = False,
     rerank: RerankFn | None = None,
     trace: bool = False,
     ui: bool = True,
+    sampling: Sampling | None = None,
 ) -> FastAPI:
     app = FastAPI()
-    status = _status(manifest, db_path, rerank is not None, use_graph, use_hybrid)
+    defaults = dict(sampling or {})
+    status = _status(manifest, db_path, rerank is not None, use_graph, use_hybrid, defaults)
 
     if ui:
         @app.get("/", response_class=HTMLResponse)
@@ -73,7 +77,7 @@ def create_app(
     @app.post("/v1/chat/completions", response_model=None)
     def chat(body: dict = Body()) -> JSONResponse | StreamingResponse:
         query = _last_user_text(body)
-        temperature = _temperature(body)
+        sample = parse_sampling(body, defaults)
         stream = body.get("stream", False)
         if not isinstance(stream, bool):
             raise bad_request(
@@ -141,11 +145,11 @@ def create_app(
             if trace:
                 debug.answer_done(started, None, stream=True)
             return StreamingResponse(
-                _events(completion_id, tome, stream_tokens(messages, temperature), clock),
+                _events(completion_id, tome, stream_tokens(messages, sample), clock),
                 media_type="text/event-stream",
             )
         gen_started = time.monotonic()
-        content = complete(messages, temperature)
+        content = complete(messages, sample)
         tome["generate_ms"] = int((time.monotonic() - gen_started) * 1000)
         tome["total_ms"] = int((time.monotonic() - clock) * 1000)
         if trace:
@@ -344,6 +348,7 @@ def _status(
     rerank_on: bool,
     graph_on: bool,
     hybrid_on: bool,
+    sampling: Sampling,
 ) -> dict[str, object]:
     chunks = chunk_count(db_path)
     return {
@@ -354,6 +359,7 @@ def _status(
         "rag": chunks > 0,
         "graph": graph_on,
         "hybrid": hybrid_on,
+        "sampling": sampling,
         "models": _models(manifest, rerank_on and chunks > 0),
     }
 
@@ -363,15 +369,3 @@ def _ui_html() -> str:
     return path.read_text(encoding="utf-8")
 
 
-def _temperature(body: dict) -> float | None:
-    if "temperature" not in body:
-        return None
-    value = body["temperature"]
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise bad_request(
-            "answer the chat request",
-            "temperature must be a number",
-            "temperature as a number, or omit it",
-            "the chat backend receives temperature only when it is numeric",
-        )
-    return float(value)

@@ -250,11 +250,11 @@ class HttpUpstream:
         self.url = url
         self.model = model
 
-    def complete(self, messages: list[dict[str, str]], temperature: float | None) -> str:
+    def complete(self, messages: list[dict[str, str]], sampling: dict[str, int | float] | None = None) -> str:
         try:
             response = httpx.post(
                 self.url,
-                json=self._payload(messages, temperature, False),
+                json=self._payload(messages, sampling, False),
                 timeout=None,
                 trust_env=False,
             )
@@ -282,12 +282,12 @@ class HttpUpstream:
             "the answer text cannot be read from that response",
         ) from exc
 
-    def stream(self, messages: list[dict[str, str]], temperature: float | None) -> Iterator[str]:
+    def stream(self, messages: list[dict[str, str]], sampling: dict[str, int | float] | None = None) -> Iterator[str]:
         try:
             with httpx.stream(
                 "POST",
                 self.url,
-                json=self._payload(messages, temperature, True),
+                json=self._payload(messages, sampling, True),
                 timeout=None,
                 trust_env=False,
             ) as response:
@@ -315,12 +315,12 @@ class HttpUpstream:
     def _payload(
         self,
         messages: list[dict[str, str]],
-        temperature: float | None,
+        sampling: dict[str, int | float] | None,
         stream: bool,
     ) -> dict[str, object]:
         body: dict[str, object] = {"model": self.model, "messages": messages, "stream": stream}
-        if temperature is not None:
-            body["temperature"] = temperature
+        if sampling:
+            body.update(sampling)
         return body
 
 

@@ -620,6 +620,15 @@ def serve(
     rerank_candidates: int | None = typer.Option(None, "--rerank-candidates"),
     key: Path | None = typer.Option(None, "--key", exists=True, dir_okay=False),
     system_prompt: str | None = typer.Option(None, "--system-prompt"),
+    temperature: float | None = typer.Option(None, "--temperature"),
+    max_tokens: int | None = typer.Option(None, "--max-tokens"),
+    top_p: float | None = typer.Option(None, "--top-p"),
+    min_p: float | None = typer.Option(None, "--min-p"),
+    sample_top_k: int | None = typer.Option(None, "--sample-top-k"),
+    seed: int | None = typer.Option(None, "--seed"),
+    repeat_penalty: float | None = typer.Option(None, "--repeat-penalty"),
+    presence_penalty: float | None = typer.Option(None, "--presence-penalty"),
+    frequency_penalty: float | None = typer.Option(None, "--frequency-penalty"),
     ui: bool = typer.Option(True, "--ui/--no-ui"),
     debug: bool = typer.Option(False, "--debug"),
 ) -> None:
@@ -668,6 +677,19 @@ def serve(
                     "the reranker first scores this many vector hits",
                 )
             prepared.manifest.retrieve_candidates = rerank_candidates
+        from tomefile.sampling import cli_sampling
+
+        sampling = cli_sampling(
+            temperature=temperature,
+            max_tokens=max_tokens,
+            top_p=top_p,
+            min_p=min_p,
+            sample_top_k=sample_top_k,
+            seed=seed,
+            repeat_penalty=repeat_penalty,
+            presence_penalty=presence_penalty,
+            frequency_penalty=frequency_penalty,
+        )
         from tomefile.database import chunk_count
 
         rag_on = chunk_count(prepared.db_path) > 0
@@ -736,6 +758,7 @@ def serve(
                 candidates=prepared.manifest.retrieve_candidates,
                 graph=graph,
                 hybrid=hybrid,
+                sampling=sampling,
             )
         gateway = create_app(
             prepared.manifest,
@@ -748,6 +771,7 @@ def serve(
             rerank=rerank_fn,
             trace=debug,
             ui=ui,
+            sampling=sampling,
         )
         bind = choose_port(port)
     except TomeError as exc:
