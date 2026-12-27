@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from tomefile.manifest import DEFAULT_PROMPT, EMPTY_PROMPT, OLD_DEFAULT_PROMPT
+from tomefile.manifest import DEFAULT_PROMPT, EMPTY_PROMPT, NO_HITS_PROMPT, OLD_DEFAULT_PROMPT
 
 _UPGRADEABLE_PROMPTS = {
     OLD_DEFAULT_PROMPT,
@@ -17,9 +17,11 @@ DEFAULT_MIN_SCORE = -5.0
 DEFAULT_CTX_SIZE = 8192
 
 
-def active_prompt(stored: str, *, rag_on: bool) -> str:
+def active_prompt(stored: str, *, rag_on: bool, has_hits: bool = True) -> str:
     if not rag_on:
         return EMPTY_PROMPT
+    if not has_hits:
+        return NO_HITS_PROMPT
     if stored in _UPGRADEABLE_PROMPTS:
         return DEFAULT_PROMPT
     return stored

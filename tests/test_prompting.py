@@ -3,9 +3,9 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from tomefile.gateway import create_app
-from tomefile.manifest import DEFAULT_PROMPT
+from tomefile.manifest import DEFAULT_PROMPT, NO_HITS_PROMPT
 from tomefile.opening import prepare
-from tomefile.prompting import format_context, keep_relevant, retrieval_query, trim_messages
+from tomefile.prompting import active_prompt, format_context, keep_relevant, retrieval_query, trim_messages
 from tests.support import build_sample, fake_embed
 
 
@@ -27,6 +27,11 @@ def test_format_context_adds_source_and_date_without_changing_text() -> None:
     )
     assert text.startswith("[firma/eik-i-dds.txt | added 2026-12-27]")
     assert "ЕИК: 204817365" in text
+
+
+def test_active_prompt_uses_no_hits_when_retrieval_is_empty() -> None:
+    assert active_prompt(DEFAULT_PROMPT, rag_on=True, has_hits=False) == NO_HITS_PROMPT
+    assert active_prompt(DEFAULT_PROMPT, rag_on=False, has_hits=False) != NO_HITS_PROMPT
 
 
 def test_keep_relevant_drops_scores_below_the_floor() -> None:
@@ -146,4 +151,8 @@ def test_rerank_threshold_can_drop_every_chunk(tmp_path: Path) -> None:
     assert response.status_code == 200
     body = response.json()
     assert body["tomefile"]["sources"] == []
-    assert "alpha knowledge about leave." not in body["choices"][0]["message"]["content"]
+    answer = body["choices"][0]["message"]["content"]
+    assert "alpha knowledge about leave." not in answer
+    assert "Context:" not in answer
+    assert "do not contain this information" in answer
+    assert "unrelated question" in answer

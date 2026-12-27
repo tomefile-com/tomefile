@@ -72,6 +72,8 @@ def install_llama(*, cuda: bool = False, force: bool = False) -> Path:
             print(f"already installed: {' '.join(command)}", file=sys.stderr)
             return Path(command[0])
     _require_build_tools()
+    if cuda:
+        _require_cuda_toolkit()
     source = source_dir()
     _fetch_source(source)
     build = source / "build"
@@ -215,6 +217,68 @@ def _require_build_tools() -> None:
             "git, cmake, and a C++ compiler on PATH",
             "tomefile install-llama clones llama.cpp and builds llama-server on this machine",
         )
+
+
+def _require_cuda_toolkit() -> None:
+    nvcc = shutil.which("nvcc")
+    if nvcc is None:
+        raise tome_error(
+            "install llama.cpp",
+            "nvcc is not on PATH",
+            "the NVIDIA CUDA toolkit with nvcc",
+            "tomefile install-llama --cuda builds llama.cpp with GGML_CUDA",
+        )
+    _warn_cuda_mismatch(nvcc)
+
+
+def _warn_cuda_mismatch(nvcc: str) -> None:
+    toolkit = _cuda_toolkit_version(nvcc)
+    driver = _cuda_driver_version()
+    if toolkit and driver and toolkit.split(".")[0] != driver.split(".")[0]:
+        print(
+            f"warning: nvcc reports CUDA {toolkit}, while the driver reports CUDA {driver}",
+            file=sys.stderr,
+        )
+
+
+def _cuda_toolkit_version(nvcc: str) -> str:
+    try:
+        result = subprocess.run(
+            [nvcc, "--version"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    text = (result.stdout or "") + "\n" + (result.stderr or "")
+    for line in text.splitlines():
+        marker = "release "
+        if marker in line:
+            return line.split(marker, 1)[1].split(",", 1)[0].strip()
+    return ""
+
+
+def _cuda_driver_version() -> str:
+    smi = shutil.which("nvidia-smi")
+    if smi is None:
+        return ""
+    try:
+        result = subprocess.run(
+            [smi],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    text = (result.stdout or "") + "\n" + (result.stderr or "")
+    marker = "CUDA Version: "
+    if marker not in text:
+        return ""
+    return text.split(marker, 1)[1].split()[0].strip()
 
 
 def _compiler() -> str | None:

@@ -63,9 +63,9 @@ def create_app(
         def chat_ui() -> str:
             return _ui_html()
 
-        @app.get("/api/status")
-        def api_status() -> dict[str, object]:
-            return status
+    @app.get("/api/status")
+    def api_status() -> dict[str, object]:
+        return status
 
     @app.exception_handler(BadRequest)
     def bad_request(_request: object, exc: BadRequest) -> JSONResponse:
@@ -166,7 +166,7 @@ def create_app(
         ) from exc
         rag_on = chunk_count(db_path) > 0
         context = format_context(rows)
-        prompt = active_prompt(manifest.system_prompt, rag_on=rag_on)
+        prompt = active_prompt(manifest.system_prompt, rag_on=rag_on, has_hits=bool(rows))
         rendered = prompt.replace("{context}", context).replace("{query}", query)
         messages = trim_messages(
             _outgoing_messages(rendered, body["messages"]),

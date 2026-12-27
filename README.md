@@ -17,13 +17,19 @@ pip install tomefile
 tomefile doctor
 ```
 
+On a fresh Ubuntu machine, install the Python and build packages first:
+
+```bash
+sudo apt-get install -y python3-venv python3-pip python3-dev g++ cmake git
+```
+
 `build`, `serve`, and `add` also need `llama.cpp`:
 
 ```bash
 tomefile install-llama
 ```
 
-On NVIDIA, pass `--cuda`. Homebrew works too: `brew install llama.cpp`.
+On NVIDIA, install the CUDA toolkit so `nvcc` is on PATH, then pass `--cuda`. Homebrew works too: `brew install llama.cpp`.
 
 ## Quick start
 
@@ -115,17 +121,18 @@ Serve opens a file that was already built. It starts the local chat and the Open
 
 ```bash
 tomefile serve handbook.tome --llm ./chat.gguf --port 8080 -ngl 99 -t 8
-tomefile serve handbook.tome --hybrid --temperature 0
+tomefile serve handbook.tome --temperature 0
+tomefile serve handbook.tome --no-hybrid
 tomefile serve handbook.tome --top-k 8 --min-score -8
 tomefile serve handbook.tome --require-signature --key company.key
 tomefile serve handbook.tome --no-ui
 ```
 
-`serve` listens on `localhost` only. The chat UI is at `/`. `--no-ui` turns it off. `-ngl` and `-t` go to every `llama-server` worker.
+`serve` listens on `localhost` only. The chat UI is at `/`. `--no-ui` turns the chat page off and leaves `/api/status` and `/v1` available. `-ngl` and `-t` go to every `llama-server` worker.
 
-`--hybrid` fuses vector search with keyword search for exact codes, names, and identifiers. It is off by default.
+Hybrid search is on by default when the file has a keyword index. It fuses vector search with keyword search for exact codes, names, and identifiers. Pass `--no-hybrid` to use vectors only.
 
-`--temperature`, `--max-tokens`, and `--top-p` set chat sampling. The request can override them. `--min-score` drops weak reranker hits. `--ctx-size` sets the chat context window.
+`--temperature`, `--max-tokens`, and `--top-p` set chat sampling. The request can override them. `--min-score` drops weak reranker hits. It has no effect without a reranker. If every hit is below the floor, `serve` tells the model that the documents do not contain the answer. `--ctx-size` sets the chat context window.
 
 </details>
 
@@ -270,7 +277,7 @@ The answer is only as good as the chunks that were retrieved. The chat UI and th
 <details>
 <summary>What is hybrid search?</summary>
 
-Vector search finds nearby meaning. It can miss an exact code, EIK, IBAN, or door number. `serve --hybrid` also runs keyword search and merges the two lists. It is off by default. The file must have been built with the keyword index.
+Vector search finds nearby meaning. It can miss an exact code, EIK, IBAN, or door number. Hybrid search also runs keyword search and merges the two lists. It is on by default when the file has a keyword index. Pass `--no-hybrid` to use vectors only.
 
 </details>
 

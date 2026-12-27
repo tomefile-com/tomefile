@@ -68,6 +68,21 @@ def test_cli_doctor_and_install_llama_help() -> None:
     assert "--force" in plain_cli(install_help.stdout)
 
 
+def test_install_llama_cuda_requires_nvcc(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("tomefile.llama.shutil.which", lambda name: f"/usr/bin/{name}" if name != "nvcc" else None)
+    monkeypatch.setattr("tomefile.llama._compiler", lambda: "/usr/bin/g++")
+    monkeypatch.setattr("tomefile.llama.cache_bin", lambda: tmp_path / "bin")
+    monkeypatch.setattr("tomefile.llama.source_dir", lambda: tmp_path / "src")
+    try:
+        install_llama(cuda=True, force=True)
+    except TomeError as exc:
+        text = str(exc)
+    else:
+        raise AssertionError("expected missing nvcc")
+    assert "nvcc is not on PATH" in text
+    assert "CUDA toolkit" in text
+
+
 def test_install_llama_stops_when_build_tools_are_missing(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("PATH", str(tmp_path))
     monkeypatch.setattr("tomefile.llama.cache_bin", lambda: tmp_path / "bin")

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import ctypes
 import json
+import signal
 import socket
 import subprocess
 import sys
@@ -79,7 +81,13 @@ class LlamaServer:
             command.extend(["-t", str(self.threads)])
         handle = tempfile.NamedTemporaryFile(prefix="tomefile-llama-", suffix=".log", delete=False)
         self._log = Path(handle.name)
-        self._process = subprocess.Popen(command, stdout=handle, stderr=subprocess.STDOUT, env=llama_env(command))
+        self._process = subprocess.Popen(
+            command,
+            stdout=handle,
+            stderr=subprocess.STDOUT,
+            env=llama_env(command),
+            preexec_fn=_die_with_parent if sys.platform.startswith("linux") else None,
+        )
         handle.close()
         try:
             _wait_healthy(self.base_url, self._process, self._log)
@@ -94,13 +102,16 @@ class LlamaServer:
     def stop(self) -> None:
         process = self._process
         self._process = None
-        if process is not None and process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=5)
+        if process is not None:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)
+            else:
+                process.wait(timeout=1)
         if self._log is not None:
             self._log.unlink(missing_ok=True)
             self._log = None
@@ -434,3 +445,11 @@ def _tail(path: Path) -> str:
     except OSError:
         return ""
     return data.decode("utf-8", errors="replace")
+
+
+def _die_with_parent() -> None:
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.prctl(1, signal.SIGTERM)
+    except Exception:
+        return

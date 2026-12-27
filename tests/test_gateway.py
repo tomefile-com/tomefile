@@ -143,6 +143,9 @@ def test_no_ui_hides_the_chat_page(tmp_path: Path) -> None:
 
     client = TestClient(create_app(prepared.manifest, prepared.db_path, fake_embed, complete, stream, ui=False))
     assert client.get("/").status_code == 404
+    status = client.get("/api/status")
+    assert status.status_code == 200
+    assert status.json()["id"] == "com.example.handbook"
     assert client.get("/v1/models").status_code == 200
 
 

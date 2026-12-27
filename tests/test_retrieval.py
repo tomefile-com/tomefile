@@ -298,6 +298,7 @@ def test_cli_build_help_lists_retrieval_flags() -> None:
     assert "--port" in serve_help
     assert "--no-ui" in serve_help
     assert "--hybrid" in serve_help
+    assert "--no-hybrid" in serve_help
     assert "--temperature" in serve_help
     assert "--max-tokens" in serve_help
     assert "--top-p" in serve_help

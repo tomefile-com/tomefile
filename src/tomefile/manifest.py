@@ -17,6 +17,11 @@ DEFAULT_PROMPT = (
     "Question: {query}"
 )
 EMPTY_PROMPT = "Answer the question.\n\nQuestion: {query}"
+NO_HITS_PROMPT = (
+    "No relevant documents were found. "
+    "Say that the documents do not contain this information.\n\n"
+    "Question: {query}"
+)
 CHUNK_SIZE = 500
 CHUNK_OVERLAP = 0
 TOP_K = 3

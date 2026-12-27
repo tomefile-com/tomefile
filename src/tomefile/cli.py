@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import atexit
 import sys
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import typer
 import uvicorn
+from fastapi import FastAPI
 
 from tomefile import __version__
 from tomefile.crypto import load_key, write_key
@@ -32,6 +36,12 @@ def _root(
     ),
 ) -> None:
     pass
+
+
+def _stop_servers(*servers: LlamaServer | None) -> None:
+    for server in servers:
+        if server is not None:
+            server.stop()
 
 
 def _cache_root() -> Path:
@@ -613,7 +623,7 @@ def serve(
     threads: int | None = typer.Option(None, "--threads", "-t"),
     require_signature: bool = typer.Option(False, "--require-signature"),
     graph: bool = typer.Option(False, "--graph"),
-    hybrid: bool = typer.Option(False, "--hybrid"),
+    hybrid: bool = typer.Option(True, "--hybrid/--no-hybrid"),
     top_k: int | None = typer.Option(None, "--top-k"),
     query_prefix: str | None = typer.Option(None, "--query-prefix"),
     reranker: Path | None = typer.Option(None, "--reranker", exists=True, dir_okay=False),
@@ -758,7 +768,7 @@ def serve(
             if not has_fts(prepared.db_path):
                 from tomefile.term import warn
 
-                warn("--hybrid set but this file has no keyword index; using vectors")
+                warn("this file has no keyword index; using vectors")
                 hybrid = False
         if debug:
             from tomefile.debug import serve_ready
@@ -794,22 +804,26 @@ def serve(
         )
         bind = choose_port(port)
     except TomeError as exc:
-        if embed_server is not None:
-            embed_server.stop()
-        if rerank_server is not None:
-            rerank_server.stop()
-        if chat_server is not None:
-            chat_server.stop()
+        _stop_servers(chat_server, rerank_server, embed_server)
         _fail(exc)
     except Exception as exc:
-        if embed_server is not None:
-            embed_server.stop()
-        if rerank_server is not None:
-            rerank_server.stop()
-        if chat_server is not None:
-            chat_server.stop()
+        _stop_servers(chat_server, rerank_server, embed_server)
         _fail(exc)
     from tomefile.term import ready
+
+    def stop_workers() -> None:
+        _stop_servers(chat_server, rerank_server, embed_server)
+
+    atexit.register(stop_workers)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            stop_workers()
+
+    gateway.router.lifespan_context = lifespan
 
     if ui:
         typer.echo(ready(f"http://127.0.0.1:{bind}/"))
@@ -817,9 +831,4 @@ def serve(
     try:
         uvicorn.run(gateway, host="127.0.0.1", port=bind, log_level="info")
     finally:
-        if chat_server is not None:
-            chat_server.stop()
-        if rerank_server is not None:
-            rerank_server.stop()
-        if embed_server is not None:
-            embed_server.stop()
+        stop_workers()
