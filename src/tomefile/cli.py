@@ -78,17 +78,30 @@ class _ServerEmbedder:
         return self.server.embed_many(texts)
 
 
+def _rag_off_embed(_text: str) -> list[float]:
+    raise tome_error(
+        "serve the .tome",
+        "RAG is off because this file has no chunks",
+        "a .tome with indexed documents, or a query that does not need retrieval",
+        "the embed worker is not started when the knowledge base is empty",
+    )
+
+
 def _fail(exc: BaseException) -> None:
+    from tomefile.term import format_error
+
     if isinstance(exc, TomeError) and "Problem:" in str(exc):
-        typer.echo(str(exc), err=True)
+        typer.echo(format_error(str(exc)), err=True)
     else:
         typer.echo(
-            str(
-                tome_error(
-                    "run this command",
-                    f"{type(exc).__name__}: {exc}",
-                    "a completed command with valid inputs",
-                    "an unexpected failure escaped the normal checks",
+            format_error(
+                str(
+                    tome_error(
+                        "run this command",
+                        f"{type(exc).__name__}: {exc}",
+                        "a completed command with valid inputs",
+                        "an unexpected failure escaped the normal checks",
+                    )
                 )
             ),
             err=True,
@@ -101,8 +114,10 @@ def doctor() -> None:
     """Check Python packages and llama.cpp."""
     from tomefile.llama import doctor as run_doctor
 
+    from tomefile.term import style_doctor
+
     report, code = run_doctor()
-    typer.echo(report)
+    typer.echo(style_doctor(report))
     if code:
         raise typer.Exit(code=code)
 
@@ -517,7 +532,16 @@ def inspect(
     from tomefile.inspecting import inspect_archive
 
     try:
-        typer.echo(inspect_archive(file, chunks=chunks, key=None if key is None else load_key(key)))
+        from tomefile.term import pretty
+
+        typer.echo(
+            inspect_archive(
+                file,
+                chunks=chunks,
+                key=None if key is None else load_key(key),
+                styled=pretty(),
+            )
+        )
     except TomeError as exc:
         _fail(exc)
     except Exception as exc:
@@ -588,20 +612,21 @@ def serve(
             prepared.manifest.retrieve_candidates = rerank_candidates
         from tomefile.database import chunk_count
 
-        if chunk_count(prepared.db_path) == 0:
-            print(
-                "warning: this .tome has no knowledge. RAG is off. Answers come from the base chat model only.",
-                file=sys.stderr,
+        rag_on = chunk_count(prepared.db_path) > 0
+        if not rag_on:
+            from tomefile.term import warn
+
+            warn("this .tome has no knowledge. RAG is off. Answers come from the base chat model only.")
+        if rag_on:
+            embed_server = LlamaServer(
+                prepared.embed_path,
+                embeddings=True,
+                ngl=gpu_layers,
+                threads=threads,
             )
-        embed_server = LlamaServer(
-            prepared.embed_path,
-            embeddings=True,
-            ngl=gpu_layers,
-            threads=threads,
-        )
-        embed_server.start()
+            embed_server.start()
         rerank_fn = None
-        if prepared.rerank_path is not None:
+        if rag_on and prepared.rerank_path is not None:
             rerank_server = LlamaServer(
                 prepared.rerank_path,
                 embeddings=False,
@@ -627,10 +652,9 @@ def serve(
             from tomefile.database import has_graph
 
             if not has_graph(prepared.db_path):
-                print(
-                    "warning: --graph set but this file has no graph tables; using vectors",
-                    file=sys.stderr,
-                )
+                from tomefile.term import warn
+
+                warn("--graph set but this file has no graph tables; using vectors")
         if debug:
             from tomefile.debug import serve_ready
 
@@ -649,7 +673,7 @@ def serve(
         gateway = create_app(
             prepared.manifest,
             prepared.db_path,
-            embed_server.embed,
+            _rag_off_embed if embed_server is None else embed_server.embed,
             upstream.complete,
             upstream.stream,
             use_graph=graph,
@@ -673,7 +697,9 @@ def serve(
         if chat_server is not None:
             chat_server.stop()
         _fail(exc)
-    typer.echo(f"http://127.0.0.1:{bind}/v1")
+    from tomefile.term import ready
+
+    typer.echo(ready(f"http://127.0.0.1:{bind}/v1"))
     try:
         uvicorn.run(gateway, host="127.0.0.1", port=bind, log_level="info")
     finally:

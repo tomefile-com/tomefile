@@ -92,3 +92,11 @@ def test_inspect_names_the_signer(tmp_path: Path) -> None:
     tome = build_sample(tmp_path, sign=True)
     lines = _lines(inspect_archive(tome))
     assert "signature: ed25519 com.example" in lines
+
+
+def test_inspect_styled_report_uses_columns(tmp_path: Path) -> None:
+    tome = build_sample(tmp_path, text="alpha knowledge about leave.\n")
+    report = inspect_archive(tome, styled=True)
+    assert "handbook.tome  rev 2  unsigned  plain" in report
+    assert "  id               com.example.handbook" in report
+    assert "signature: unsigned" not in report

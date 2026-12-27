@@ -18,7 +18,7 @@ LOCKED = "knowledge/vectors.db.enc"
 LOADED = {CHECKSUMS, SIGNATURE, "manifest.json", DATABASE, LOCKED}
 
 
-def inspect_archive(path: Path, *, chunks: bool = False, key: bytes | None = None) -> str:
+def inspect_archive(path: Path, *, chunks: bool = False, key: bytes | None = None, styled: bool = False) -> str:
     archive_sha = sha256_file(path)
     size = path.stat().st_size
     sizes, small = _read_archive(path)
@@ -55,12 +55,14 @@ def inspect_archive(path: Path, *, chunks: bool = False, key: bytes | None = Non
         )
     manifest = parse_manifest(small["manifest.json"])
     if manifest.encrypted and key is None:
-        return _locked_report(path, size, archive_sha, sizes, small, manifest)
+        report = _locked_report(path, size, archive_sha, sizes, small, manifest)
+        return _style_report(report) if styled else report
     from tomefile.crypto import unlock_database
 
     database = unlock_database(small, key, encrypted=manifest.encrypted)
     stats, chunk_rows = _stats(database, chunks=chunks)
-    return _report(path, size, archive_sha, sizes, small, manifest, stats, chunk_rows)
+    report = _report(path, size, archive_sha, sizes, small, manifest, stats, chunk_rows)
+    return _style_report(report) if styled else report
 
 
 def _read_archive(path: Path) -> tuple[dict[str, tuple[int, str]], dict[str, bytes]]:
@@ -228,6 +230,47 @@ def _report(
     for chunk_id, source, start, end, text in chunk_rows:
         blocks.append(f"chunk: {chunk_id} source={source} start={start} end={end}\n{text}\nendchunk: {chunk_id}")
     return "\n".join(blocks)
+
+
+def _style_report(report: str) -> str:
+    from tomefile.term import BOLD, CYAN, DIM, YELLOW, field, paint
+
+    lines = report.splitlines()
+    styled: list[str] = []
+    header: dict[str, str] = {}
+    rows: list[tuple[str, str]] = []
+    extras: list[str] = []
+    in_chunk = False
+    for line in lines:
+        if line.startswith("chunk:") or in_chunk:
+            extras.append(line)
+            in_chunk = not line.startswith("endchunk:")
+            continue
+        if ": " in line or line.endswith(":"):
+            key, _, value = line.partition(":")
+            key = key.strip()
+            value = value.strip()
+            if key in {"file", "revision", "signature", "encryption"}:
+                header[key] = value
+            rows.append((key, value))
+            continue
+        extras.append(line)
+    name = header.get("file", "tome")
+    revision = header.get("revision", "?")
+    signature = header.get("signature", "unsigned")
+    encryption = header.get("encryption", "none")
+    sign_tone = YELLOW if signature == "unsigned" else CYAN
+    enc_label = "encrypted" if encryption != "none" else "plain"
+    enc_tone = CYAN if encryption != "none" else DIM
+    styled.append(
+        f"{paint(name, BOLD)}  rev {revision}  {paint(signature, sign_tone)}  {paint(enc_label, enc_tone)}"
+    )
+    styled.append("")
+    styled.extend(field(key, value, width=16) for key, value in rows)
+    if extras:
+        styled.append("")
+        styled.extend(extras)
+    return "\n".join(styled)
 
 
 def _signature(small: dict[str, bytes]) -> str:

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -83,7 +82,9 @@ def _check_signature(
             "a signature.json written with --sign, because --require-signature is set",
             "this open refuses unsigned files",
         )
-        print("warning: unsigned archive", file=sys.stderr)
+        from tomefile.term import warn
+
+        warn("unsigned archive")
         return
     for warning in verify_signature(
         checksums,
@@ -91,7 +92,9 @@ def _check_signature(
         config_root=config_root,
         require_trusted=require_signature,
     ):
-        print(f"warning: {warning}", file=sys.stderr)
+        from tomefile.term import warn
+
+        warn(warning)
 
 
 def _check_embedded_embed(manifest: Manifest, hashes: dict[str, str]) -> None:

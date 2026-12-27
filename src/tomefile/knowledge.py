@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sys
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
@@ -122,7 +121,9 @@ def _open_tome(source: Path, config_root: Path, key: bytes | None) -> tuple[dict
             config_root=config_root,
             require_trusted=False,
         ):
-            print(f"warning: {warning}", file=sys.stderr)
+            from tomefile.term import warn
+
+            warn(warning)
     manifest = parse_manifest(loaded["manifest.json"])
     from tomefile.crypto import unlock_database
 
@@ -340,9 +341,13 @@ def _rewrite(
             outgoing = lock_database(outgoing, key)  # type: ignore[assignment]
             outgoing["manifest.json"] = updated.dumps()
     if SIGNATURE in members and sign_key is None:
-        print("warning: dropped the input signature", file=sys.stderr)
+        from tomefile.term import warn
+
+        warn("dropped the input signature")
     if _had_graph_rows(members):
-        print("warning: graph tables were cleared because knowledge changed", file=sys.stderr)
+        from tomefile.term import warn
+
+        warn("graph tables were cleared because knowledge changed")
     checksums = checksum_document(outgoing)
     outgoing[CHECKSUMS] = checksums
     if sign_key is not None:

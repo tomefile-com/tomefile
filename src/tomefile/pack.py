@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 from tomefile.archive import (
@@ -105,9 +104,13 @@ def pack_tome(
             config_root=config_root,
             require_trusted=False,
         ):
-            print(f"warning: {warning}", file=sys.stderr)
+            from tomefile.term import warn
+
+            warn(warning)
         if sign_key is None:
-            print("warning: dropped the input signature", file=sys.stderr)
+            from tomefile.term import warn
+
+            warn("dropped the input signature")
     manifest = parse_manifest(members["manifest.json"])
     if source.suffix.lower() != ".tome":
         raise tome_error(

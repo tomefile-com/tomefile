@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import sys
 import tempfile
 from pathlib import Path
 
@@ -53,8 +52,12 @@ def install_graph(source: Path, graph_file: Path, output: Path, config_root: Pat
             config_root=config_root,
             require_trusted=False,
         ):
-            print(f"warning: {warning}", file=sys.stderr)
-        print("warning: dropped the input signature", file=sys.stderr)
+            from tomefile.term import warn
+
+            warn(warning)
+        from tomefile.term import warn
+
+        warn("dropped the input signature")
     from tomefile.crypto import lock_database, unlock_database
     from tomefile.manifest import parse_manifest
 

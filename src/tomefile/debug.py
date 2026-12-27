@@ -22,12 +22,16 @@ def emit(text: str = "") -> None:
 
 
 def banner(title: str) -> None:
+    from tomefile.term import DIM, paint
+
     emit()
-    emit(f"── {title} ──")
+    emit(paint(f"── {title} ──", DIM, stream=sys.stderr))
 
 
 def field(name: str, value: object) -> None:
-    emit(f"  {name:<12} {value}")
+    from tomefile.term import DIM, paint
+
+    emit(f"  {paint(f'{name:<12}', DIM, stream=sys.stderr)} {value}")
 
 
 def chunk_line(

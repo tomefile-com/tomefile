@@ -81,7 +81,9 @@ class LlamaServer:
             self.stop()
             raise
         kind = "embed" if self.embeddings else "rerank" if self.rerank else "chat"
-        print(f"{kind} worker {self.base_url}", file=sys.stderr)
+        from tomefile.term import worker
+
+        worker(kind, self.base_url)
 
     def stop(self) -> None:
         process = self._process

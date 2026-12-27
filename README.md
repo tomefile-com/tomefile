@@ -2,14 +2,9 @@
 
 Local RAG.
 
-Fine-tuning a small model on your knowledgebase will not make it remember them. Retrieval will. Most RAG still calls a remote store, an embeddings API, and a set of tools. A `.tome` holds the chunks, the vectors, and the embedder identity. `serve` opens it on `127.0.0.1`.
+Build the index once. Open the `.tome` on `localhost`.
 
-Build the index once. Open it locally.
-
-- **`.tome`** — documents already chunked and embedded, plus the embedder. `build` can also pack the chat model and a reranker into the same file. Checksums on every member. Optional Ed25519 signature.
-- **`tomefile serve`** — OpenAI-compatible `/v1/chat/completions` on the loopback interface. Answers cite source files and character offsets. If the file has no chat model, pass `--llm`.
-
-Chunk text is plaintext SQLite; this is not a way to hide a corpus. Vector search uses the embedder named in the file. A different model with the same vector size will retrieve the wrong neighbours.
+A `.tome` holds the chunks, the vectors, and the embedder. `tomefile serve` exposes OpenAI-compatible `/v1/chat/completions`. Answers cite source files.
 
 Site: [tomefile.com](https://tomefile.com).
 
@@ -20,12 +15,140 @@ pip install tomefile
 tomefile doctor
 ```
 
-`pip` installs the Python package only. `build`, `serve`, `add`, and `remove` also need `llama.cpp`. If `doctor` reports it missing:
+`pip` installs the Python package. `build`, `serve`, and `add` also need `llama.cpp`:
 
 ```bash
 tomefile install-llama
 ```
 
-That clones [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp), builds `llama-server`, and puts the binary plus its shared libraries in `~/.cache/tomefile/bin`. Needs `git`, `cmake`, and a C++ compiler. On NVIDIA, pass `--cuda`.
+On NVIDIA, pass `--cuda`. Homebrew also works: `brew install llama.cpp`.
 
-Homebrew also works: `brew install llama.cpp`.
+## Quick start
+
+```bash
+tomefile build ./docs \
+  --id com.example.handbook \
+  --embedder ./embed.gguf \
+  --embedder-id intfloat/multilingual-e5-small \
+  --embedder-license mit \
+  --embed-model \
+  --llm ./chat.gguf \
+  --chat-license gemma \
+  --output handbook.tome
+```
+
+```bash
+tomefile serve handbook.tome
+```
+
+```bash
+curl -s http://localhost:8080/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"messages":[{"role":"user","content":"What is the leave policy?"}]}'
+```
+
+If the file has no chat model, pass `--llm chat.gguf` to `serve`.
+
+Point Open WebUI, Continue, or any OpenAI client at `http://localhost:8080/v1`.
+
+## Commands
+
+```bash
+tomefile inspect handbook.tome
+tomefile add handbook.tome ./docs/new.md --output handbook.tome
+tomefile remove handbook.tome docs/new.md --output handbook.tome
+```
+
+<details>
+<summary>Build options</summary>
+
+```bash
+tomefile build ./docs \
+  --id com.example.handbook \
+  --embedder ./embed.gguf \
+  --embedder-id intfloat/multilingual-e5-small \
+  --embedder-license mit \
+  --embed-model \
+  --query-prefix "query: " \
+  --passage-prefix "passage: " \
+  --system-prompt $'Answer only from the context.\n\n{context}\n\nQuestion: {query}' \
+  --llm ./chat.gguf \
+  --chat-license gemma \
+  --reranker ./rerank.gguf \
+  --rerank-id BAAI/bge-reranker-v2-m3 \
+  --rerank-license apache-2.0 \
+  --output handbook.tome
+```
+
+`--embed-model` puts the embedder inside the file so another machine can open it alone.
+
+`--system-prompt` must contain `{context}` and `{query}`.
+
+An empty input directory writes a model-only file. `serve` then starts only the chat model.
+
+</details>
+
+<details>
+<summary>Serve options</summary>
+
+```bash
+tomefile serve handbook.tome --llm ./chat.gguf --port 8080 -ngl 99 -t 8
+tomefile serve handbook.tome --top-k 8 --system-prompt $'Answer only from the context.\n\n{context}\n\nQuestion: {query}'
+tomefile serve handbook.tome --require-signature --key company.key
+```
+
+`serve` listens on `localhost` only. `-ngl` and `-t` go to every `llama-server` worker.
+
+</details>
+
+<details>
+<summary>Pack, inspect, graph</summary>
+
+```bash
+tomefile pack handbook.tome \
+  --llm ./chat.gguf \
+  --chat-license gemma \
+  --embed --redistributable \
+  --output handbook.tome
+
+tomefile inspect handbook.tome
+tomefile inspect handbook.tome --chunks
+tomefile graph handbook.tome --input graph.json --output handbook.tome
+```
+
+</details>
+
+<details>
+<summary>Signing</summary>
+
+```bash
+tomefile sign-keygen --output publisher.pem
+tomefile pubkey --sign publisher.pem
+tomefile trust add --signer com.example --sign publisher.pem
+
+tomefile build ./docs ... --sign publisher.pem --signer com.example --output handbook.tome
+tomefile serve handbook.tome --require-signature
+```
+
+The recipient needs the publisher public key in the local trust store. The key inside the `.tome` is not enough by itself.
+
+</details>
+
+<details>
+<summary>Encryption</summary>
+
+```bash
+tomefile keygen --output company.key
+tomefile build ./docs ... --key company.key --output handbook.tome
+tomefile serve handbook.tome --key company.key
+```
+
+`--key` encrypts the knowledge database with AES-256-GCM. The key is not stored in the file. The manifest and model weights stay readable.
+
+</details>
+
+## Notes
+
+Chunk text is readable unless the file was built with `--key`. Use the embedder named in the file. A different model with the same vector size will retrieve the wrong chunks.
+
+License: MIT.
