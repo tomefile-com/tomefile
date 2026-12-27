@@ -60,6 +60,35 @@ def create_studio_app(cache_root: Path, config_root: Path) -> FastAPI:
         spec = _build_spec(body)
         return {"command": _build_command(spec)}
 
+    @app.post("/api/merge-command")
+    def merge_command(body: dict = Body()) -> dict[str, object]:
+        spec = _merge_spec(body)
+        return {"command": _merge_command(spec)}
+
+    @app.post("/api/merge")
+    def merge(body: dict = Body()) -> dict[str, object]:
+        from tomefile.merge import merge_tomes
+
+        spec = _merge_spec(body)
+        left = spec["left"]
+        right = spec["right"]
+        output = spec["output"]
+        assert isinstance(left, Path) and isinstance(right, Path) and isinstance(output, Path)
+        merge_tomes(
+            left,
+            right,
+            output,
+            package_id=str(spec["package_id"]),
+            name=None if spec["name"] in {None, ""} else str(spec["name"]),
+            prefix_left=str(spec["prefix_left"] or ""),
+            prefix_right=str(spec["prefix_right"] or ""),
+            key=None if not isinstance(spec["key"], Path) else load_key(spec["key"]),
+            sign_key=spec["sign"] if isinstance(spec["sign"], Path) else None,
+            signer=None if spec["signer"] in {None, ""} else str(spec["signer"]),
+            config_root=config_root,
+        )
+        return {"output": str(spec["output"])}
+
     @app.post("/api/build")
     def build(body: dict = Body()) -> dict[str, object]:
         spec = _build_spec(body)
@@ -256,6 +285,65 @@ def _build_spec(body: dict) -> dict[str, object]:
         "gpu_layers": _optional_int(body.get("gpu_layers")),
         "threads": _optional_int(body.get("threads")),
     }
+
+
+def _merge_spec(body: dict) -> dict[str, object]:
+    left = _existing_file(body.get("left"), "merge the .tome files")
+    right = _existing_file(body.get("right"), "merge the .tome files")
+    output = Path(str(body.get("output") or "")).expanduser()
+    if output.suffix.lower() != ".tome":
+        raise tome_error(
+            "merge the .tome files",
+            "output must end in .tome",
+            "an output path ending in .tome",
+            "merge writes one archive",
+        )
+    package_id = str(body.get("package_id") or "").strip()
+    if not package_id:
+        raise tome_error(
+            "merge the .tome files",
+            "id is required",
+            "a reverse-DNS package id",
+            "the merged file needs its own identity",
+        )
+    return {
+        "left": left,
+        "right": right,
+        "output": output,
+        "package_id": package_id,
+        "name": str(body.get("name") or "").strip(),
+        "prefix_left": str(body.get("prefix_left") or "").strip(),
+        "prefix_right": str(body.get("prefix_right") or "").strip(),
+        "key": _optional_file(body.get("key"), "merge the .tome files"),
+        "sign": _optional_file(body.get("sign"), "merge the .tome files"),
+        "signer": str(body.get("signer") or "").strip(),
+    }
+
+
+def _merge_command(spec: dict[str, object]) -> str:
+    parts = [
+        "tomefile",
+        "merge",
+        str(spec["left"]),
+        str(spec["right"]),
+        "--id",
+        str(spec["package_id"]),
+        "--output",
+        str(spec["output"]),
+    ]
+    if spec["name"]:
+        parts.extend(["--name", str(spec["name"])])
+    if spec["prefix_left"]:
+        parts.extend(["--prefix-left", str(spec["prefix_left"])])
+    if spec["prefix_right"]:
+        parts.extend(["--prefix-right", str(spec["prefix_right"])])
+    if isinstance(spec["key"], Path):
+        parts.extend(["--key", str(spec["key"])])
+    if isinstance(spec["sign"], Path):
+        parts.extend(["--sign", str(spec["sign"])])
+        if spec["signer"]:
+            parts.extend(["--signer", str(spec["signer"])])
+    return " ".join(shlex.quote(part) for part in parts)
 
 
 def _build_command(spec: dict[str, object]) -> str:

@@ -73,10 +73,11 @@
   <header>
     <div>
       <h1>Tomefile Studio</h1>
-      <p>Build a .tome, or inspect one that already exists.</p>
+      <p>Build a .tome, merge two files, or inspect one that already exists.</p>
     </div>
     <nav>
       <button class="on" data-tab="build">Build</button>
+      <button data-tab="merge">Merge</button>
       <button data-tab="inspect">Inspect</button>
       <button data-tab="models">Models</button>
     </nav>
@@ -234,6 +235,69 @@ Question: {query}</textarea>
       <p id="buildStatus"></p>
     </section>
 
+    <section id="merge">
+      <div class="grid">
+        <div class="field wide">
+          <span class="caption">Left .tome <button type="button" class="hint" aria-label="About left tome">i</button></span>
+          <div class="row"><input id="merge_left"><button class="ghost" data-browse="merge_left" data-kind="tome">Browse</button></div>
+          <span class="tip">First knowledge file. Its system prompt, top_k, and knowledge license stay in the merged file.</span>
+        </div>
+        <div class="field wide">
+          <span class="caption">Right .tome <button type="button" class="hint" aria-label="About right tome">i</button></span>
+          <div class="row"><input id="merge_right"><button class="ghost" data-browse="merge_right" data-kind="tome">Browse</button></div>
+          <span class="tip">Second knowledge file. Both files must use the same embedder, prefixes, and metric. Merge copies stored vectors and does not start a model.</span>
+        </div>
+        <div class="field">
+          <span class="caption">Package id <button type="button" class="hint" aria-label="About merge id">i</button></span>
+          <input id="merge_id" placeholder="com.example.all">
+          <span class="tip">Identity of the new merged file. Reverse-DNS, lowercase. Example: com.example.all.</span>
+        </div>
+        <div class="field">
+          <span class="caption">Output .tome <button type="button" class="hint" aria-label="About merge output">i</button></span>
+          <div class="row"><input id="merge_output" placeholder="all.tome"><button class="ghost" data-browse="merge_output" data-kind="save">Browse</button></div>
+          <span class="tip">Where to write the merged archive. Revision starts at 1.</span>
+        </div>
+        <div class="field">
+          <span class="caption">Prefix left <button type="button" class="hint" aria-label="About prefix left">i</button></span>
+          <input id="prefix_left" placeholder="hr">
+          <span class="tip">Optional folder name added in front of source paths from the left file. Use this when both files contain the same document name.</span>
+        </div>
+        <div class="field">
+          <span class="caption">Prefix right <button type="button" class="hint" aria-label="About prefix right">i</button></span>
+          <input id="prefix_right" placeholder="docs">
+          <span class="tip">Optional folder name added in front of source paths from the right file.</span>
+        </div>
+        <div class="field">
+          <span class="caption">Name <button type="button" class="hint" aria-label="About merge name">i</button></span>
+          <input id="merge_name">
+          <span class="tip">Display name for GET /v1/models. If empty, Studio uses the last part of the package id.</span>
+        </div>
+      </div>
+      <details class="group">
+        <summary>Encryption and signing</summary>
+        <div class="grid">
+          <div class="field">
+            <span class="caption">Key file <button type="button" class="hint" aria-label="About merge key">i</button></span>
+            <div class="row"><input id="merge_key"><button class="ghost" data-browse="merge_key" data-kind="file">Browse</button></div>
+            <span class="tip">Needed if either input is encrypted. If given, the merged file is locked with the same key.</span>
+          </div>
+          <div class="field">
+            <span class="caption">Sign key <button type="button" class="hint" aria-label="About merge sign">i</button></span>
+            <div class="row"><input id="merge_sign"><button class="ghost" data-browse="merge_sign" data-kind="file">Browse</button></div>
+            <span class="tip">Optional Ed25519 private key. Old signatures are dropped. This key signs the new file.</span>
+          </div>
+          <div class="field">
+            <span class="caption">Signer <button type="button" class="hint" aria-label="About merge signer">i</button></span>
+            <input id="merge_signer" placeholder="com.example">
+            <span class="tip">Publisher name written into the new signature. Reverse-DNS, like com.example.</span>
+          </div>
+        </div>
+      </details>
+      <pre id="mergeCommand">Fill the required fields to see the CLI command.</pre>
+      <p><button id="runMerge">Merge .tome</button></p>
+      <p id="mergeStatus"></p>
+    </section>
+
     <section id="inspect">
       <div class="grid">
         <div class="field wide">
@@ -282,6 +346,10 @@ Question: {query}</textarea>
       "rerank_license","top_k","chunk_size","chunk_overlap","gpu_layers","threads",
       "key","sign","signer","system_prompt"
     ];
+    const mergeFields = [
+      "merge_left","merge_right","merge_id","merge_output","prefix_left","prefix_right",
+      "merge_name","merge_key","merge_sign","merge_signer"
+    ];
     let browseTarget = null;
     let browseKind = "file";
     let browseState = null;
@@ -292,6 +360,20 @@ Question: {query}</textarea>
       for (const id of fields) body[id] = $(id).value;
       body.embed_model = $("embed_model").checked;
       return body;
+    }
+    function mergeBody() {
+      return {
+        left: $("merge_left").value,
+        right: $("merge_right").value,
+        package_id: $("merge_id").value,
+        output: $("merge_output").value,
+        prefix_left: $("prefix_left").value,
+        prefix_right: $("prefix_right").value,
+        name: $("merge_name").value,
+        key: $("merge_key").value,
+        sign: $("merge_sign").value,
+        signer: $("merge_signer").value
+      };
     }
     async function api(url, options) {
       const response = await fetch(url, options);
@@ -330,7 +412,16 @@ Question: {query}</textarea>
         $("command").textContent = String(err.message || err);
       }
     }
+    async function refreshMergeCommand() {
+      try {
+        const data = await api("/api/merge-command", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(mergeBody()) });
+        $("mergeCommand").textContent = data.command;
+      } catch (err) {
+        $("mergeCommand").textContent = String(err.message || err);
+      }
+    }
     fields.forEach((id) => $(id).addEventListener("input", refreshCommand));
+    mergeFields.forEach((id) => $(id).addEventListener("input", refreshMergeCommand));
     $("embed_model").addEventListener("change", refreshCommand);
     $("input_dir").addEventListener("change", async () => {
       try {
@@ -367,6 +458,22 @@ Question: {query}</textarea>
         $("buildStatus").textContent = String(err.message || err);
       } finally {
         $("runBuild").disabled = false;
+      }
+    });
+
+    $("runMerge").addEventListener("click", async () => {
+      $("runMerge").disabled = true;
+      $("mergeStatus").className = "";
+      $("mergeStatus").textContent = "Merging…";
+      try {
+        const data = await api("/api/merge", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(mergeBody()) });
+        $("mergeStatus").className = "ok";
+        $("mergeStatus").textContent = "Wrote " + data.output;
+      } catch (err) {
+        $("mergeStatus").className = "err";
+        $("mergeStatus").textContent = String(err.message || err);
+      } finally {
+        $("runMerge").disabled = false;
       }
     });
 
@@ -473,6 +580,7 @@ Question: {query}</textarea>
             $("browser").classList.remove("on");
             $(browseTarget).dispatchEvent(new Event("change"));
             refreshCommand();
+            refreshMergeCommand();
           }
         });
         $("browseList").appendChild(row);
@@ -486,6 +594,7 @@ Question: {query}</textarea>
           $("browser").classList.remove("on");
           $(browseTarget).dispatchEvent(new Event("change"));
           refreshCommand();
+          refreshMergeCommand();
         });
         pick.appendChild(button);
         $("browseList").prepend(pick);

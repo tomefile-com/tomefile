@@ -23,6 +23,8 @@ def test_studio_serves_the_builder_page(tmp_path: Path) -> None:
     assert "Passage prefix" in page.text
     assert "Encryption and signing" in page.text
     assert "Internal name stored in the manifest" in page.text
+    assert "/api/merge" in page.text
+    assert "Merge .tome" in page.text
 
 
 def test_studio_lists_cached_models(tmp_path: Path) -> None:
@@ -85,6 +87,40 @@ def test_studio_browse_accepts_a_file_path(tmp_path: Path) -> None:
     assert response.status_code == 200
     names = [entry["name"] for entry in response.json()["entries"]]
     assert tome.name in names
+
+
+def test_studio_merges_two_tomes(tmp_path: Path) -> None:
+    (tmp_path / "left").mkdir()
+    (tmp_path / "right").mkdir()
+    left = build_sample(tmp_path / "left", text="alpha knowledge about leave.", filename="hr.txt")
+    right = build_sample(tmp_path / "right", text="bravo knowledge about pay.", filename="docs.txt")
+    output = tmp_path / "all.tome"
+    client = _client(tmp_path)
+    preview = client.post(
+        "/api/merge-command",
+        json={
+            "left": str(left),
+            "right": str(right),
+            "package_id": "com.example.all",
+            "output": str(output),
+        },
+    )
+    assert preview.status_code == 200
+    assert preview.json()["command"].startswith("tomefile merge ")
+    response = client.post(
+        "/api/merge",
+        json={
+            "left": str(left),
+            "right": str(right),
+            "package_id": "com.example.all",
+            "output": str(output),
+        },
+    )
+    assert response.status_code == 200
+    inspected = client.post("/api/inspect", json={"path": str(output)})
+    assert inspected.status_code == 200
+    assert inspected.json()["chunks"] == 2
+    assert {row["source"] for row in inspected.json()["sources"]} == {"hr.txt", "docs.txt"}
 
 
 def test_studio_help_lists_port() -> None:

@@ -108,6 +108,7 @@ def test_ui_and_status_are_served(tmp_path: Path) -> None:
     assert page.status_code == 200
     assert "Tomefile" in page.text
     assert "/v1/chat/completions" in page.text
+    assert "renderMarkdown" in page.text
     status = client.get("/api/status")
     assert status.status_code == 200
     body = status.json()
