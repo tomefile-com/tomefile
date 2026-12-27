@@ -118,6 +118,42 @@ def test_add_warns_only_when_graph_rows_exist(tmp_path: Path, capsys) -> None:
     assert "graph tables were cleared" in capsys.readouterr().err
 
 
+def test_add_embeds_only_new_chunks(tmp_path: Path) -> None:
+    tome = build_sample(tmp_path, text="alpha knowledge about leave.")
+    extra = tmp_path / "note.md"
+    extra.write_text("beta knowledge about badges.", encoding="utf-8")
+    seen: list[str] = []
+
+    def embed(text: str) -> list[float]:
+        seen.append(text)
+        if "alpha knowledge" in text:
+            raise AssertionError("kept chunks must reuse stored vectors")
+        return fake_embed(text)
+
+    add_knowledge(
+        tome,
+        extra,
+        tmp_path / "added.tome",
+        embed=embed,
+        config_root=tmp_path / "config",
+    )
+    assert seen == ["beta knowledge about badges."]
+
+
+def test_remove_does_not_need_an_embedder(tmp_path: Path) -> None:
+    tome = build_sample(tmp_path, text="alpha knowledge about leave.")
+    extra = tmp_path / "note.md"
+    extra.write_text("beta knowledge about badges.", encoding="utf-8")
+    added = tmp_path / "added.tome"
+    add_knowledge(tome, extra, added, embed=fake_embed, config_root=tmp_path / "config")
+    remove_knowledge(added, "handbook.txt", tmp_path / "removed.tome", config_root=tmp_path / "config")
+    _digest, members = read_archive(tmp_path / "removed.tome")
+    db = tmp_path / "removed.db"
+    db.write_bytes(members["knowledge/vectors.db"])
+    sources = {row[1] for row in list_chunks(db)}
+    assert sources == {"note.md"}
+
+
 def test_add_and_remove_bump_revision(tmp_path: Path) -> None:
     tome = build_sample(tmp_path, text="alpha knowledge about leave.")
     extra = tmp_path / "note.md"
@@ -144,7 +180,6 @@ def test_add_and_remove_bump_revision(tmp_path: Path) -> None:
         added,
         "handbook.txt",
         removed,
-        embed=fake_embed,
         config_root=tmp_path / "config",
     )
     assert revision == 4

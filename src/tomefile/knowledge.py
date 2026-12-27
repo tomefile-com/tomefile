@@ -16,7 +16,7 @@ from tomefile.archive import (
     write_archive,
 )
 from tomefile.chunking import Chunk, chunk_documents, discover_documents
-from tomefile.database import create_database, graph_row_count, list_chunks
+from tomefile.database import create_database, graph_row_count, list_chunk_vectors, list_chunks
 from tomefile.errors import tome_error
 from tomefile.manifest import Manifest, default_signer, parse_manifest
 from tomefile.signing import sign_checksums, verify_signature
@@ -66,13 +66,11 @@ def remove_knowledge(
     document: str,
     output: Path,
     *,
-    embed: Callable[[str], list[float]],
     sign_key: Path | None = None,
     signer: str | None = None,
     config_root: Path,
     key: bytes | None = None,
     trace: bool = False,
-    batch_size: int = 0,
 ) -> int:
     members, manifest = _open_tome(source, config_root, key)
     rows = _rows(members)
@@ -90,13 +88,13 @@ def remove_knowledge(
         kept,
         [],
         output,
-        embed=embed,
+        embed=None,
         sign_key=sign_key,
         signer=signer,
         task="remove knowledge",
         key=key,
         trace=trace,
-        batch_size=batch_size,
+        batch_size=0,
     )
 
 
@@ -165,7 +163,7 @@ def _read_knowledge(path: Path) -> list[tuple[str, str]]:
     )
 
 
-def _rows(members: dict[str, MemberData]) -> list[tuple[int, str, int, int, str]]:
+def _database_bytes(members: dict[str, MemberData]) -> bytes:
     database = members["knowledge/vectors.db"]
     if not isinstance(database, bytes):
         raise tome_error(
@@ -174,10 +172,21 @@ def _rows(members: dict[str, MemberData]) -> list[tuple[int, str, int, int, str]
             "a plaintext knowledge database",
             "add and remove rewrite the unlocked index",
         )
+    return database
+
+
+def _rows(members: dict[str, MemberData]) -> list[tuple[int, str, int, int, str]]:
     with tempfile.TemporaryDirectory() as temporary:
         db_path = Path(temporary) / "vectors.db"
-        db_path.write_bytes(database)
+        db_path.write_bytes(_database_bytes(members))
         return list_chunks(db_path)
+
+
+def _vectors(members: dict[str, MemberData]) -> dict[int, list[float]]:
+    with tempfile.TemporaryDirectory() as temporary:
+        db_path = Path(temporary) / "vectors.db"
+        db_path.write_bytes(_database_bytes(members))
+        return list_chunk_vectors(db_path)
 
 
 def _had_graph_rows(members: dict[str, MemberData]) -> bool:
@@ -197,7 +206,7 @@ def _rewrite(
     incoming: list[tuple[str, str]],
     output: Path,
     *,
-    embed: Callable[[str], list[float]],
+    embed: Callable[[str], list[float]] | None,
     sign_key: Path | None,
     signer: str | None,
     task: str,
@@ -212,32 +221,52 @@ def _rewrite(
             "--output pointing at a .tome file",
             "knowledge changes write one archive",
         )
-    documents = [(source, text) for _id, source, _start, _end, text in kept]
-    # kept rows are already chunked; rebuild them as documents would re-chunk.
-    # Keep stored chunk text and re-embed, then append newly chunked documents.
+    stored = _vectors(members)
     chunks: list[Chunk] = []
+    vectors: list[list[float]] = []
     next_id = 1
-    for _id, source, start, end, text in kept:
+    for chunk_id, source, start, end, text in kept:
+        vector = stored.get(chunk_id)
+        if vector is None:
+            raise tome_error(
+                task,
+                f"chunk {chunk_id} has no stored embedding",
+                "one vector for every kept chunk",
+                "unchanged chunks keep the vectors already in the file",
+            )
         chunks.append(Chunk(next_id, text, source, start, end))
+        vectors.append(vector)
         next_id += 1
     new_chunks = chunk_documents(incoming, manifest.chunk_size, manifest.chunk_overlap)
-    for chunk in new_chunks:
-        chunks.append(Chunk(next_id, chunk.text, chunk.source, chunk.start, chunk.end))
-        next_id += 1
     revision = manifest.revision + 1
     if trace:
         from tomefile.debug import indexed_chunks, knowledge_change
 
         knowledge_change(task.split()[0], kept=len(kept), incoming=len(new_chunks), revision=revision)
-        indexed_chunks(chunks)
-    from tomefile.embedding import embed_texts
+        indexed_chunks(chunks + [
+            Chunk(next_id + offset, chunk.text, chunk.source, chunk.start, chunk.end)
+            for offset, chunk in enumerate(new_chunks)
+        ])
+    if new_chunks:
+        if embed is None:
+            raise tome_error(
+                task,
+                "new chunks need an embedder",
+                "the embedding worker from the .tome",
+                "added documents cannot be indexed without vectors",
+            )
+        from tomefile.embedding import embed_texts
 
-    vectors = embed_texts(
-        embed,
-        [manifest.passage_prefix + chunk.text for chunk in chunks],
-        batch_size=batch_size,
-        task=task,
-    )
+        new_vectors = embed_texts(
+            embed,
+            [manifest.passage_prefix + chunk.text for chunk in new_chunks],
+            batch_size=batch_size,
+            task=task,
+        )
+        for chunk, vector in zip(new_chunks, new_vectors):
+            chunks.append(Chunk(next_id, chunk.text, chunk.source, chunk.start, chunk.end))
+            vectors.append(vector)
+            next_id += 1
     updated = Manifest(
         type="data_tome",
         id=manifest.id,
@@ -322,21 +351,3 @@ def _rewrite(
     return revision
 
 
-def _embed_text(embed: Callable[[str], list[float]], text: str, source: str) -> list[float]:
-    try:
-        vector = embed(text)
-    except Exception as exc:
-        raise tome_error(
-            "change knowledge",
-            f"embedder rejected {source}: {exc}",
-            "the embedding worker to return a vector for every chunk",
-            "a failed chunk would leave the index incomplete",
-        ) from exc
-    if not vector:
-        raise tome_error(
-            "change knowledge",
-            f"embedder rejected {source}: empty vector",
-            "a non-empty embedding vector",
-            "an empty vector cannot be stored in sqlite-vec",
-        )
-    return [float(value) for value in vector]

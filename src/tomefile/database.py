@@ -121,6 +121,26 @@ def list_chunks(path: Path) -> list[tuple[int, str, int, int, str]]:
     return [(int(row[0]), str(row[1]), int(row[2]), int(row[3]), str(row[4])) for row in rows]
 
 
+def list_chunk_vectors(path: Path) -> dict[int, list[float]]:
+    connection = _connect(path, readonly=True)
+    try:
+        rows = connection.execute("SELECT rowid, embedding FROM vec_chunks").fetchall()
+    finally:
+        connection.close()
+    vectors: dict[int, list[float]] = {}
+    for rowid, blob in rows:
+        if not isinstance(blob, (bytes, bytearray)) or len(blob) % 4:
+            raise tome_error(
+                "read the vector database",
+                f"chunk {rowid} has a damaged embedding",
+                "a sqlite-vec blob of float32 values",
+                "add and remove reuse the stored vectors for unchanged chunks",
+            )
+        count = len(blob) // 4
+        vectors[int(rowid)] = list(struct.unpack(f"<{count}f", blob))
+    return vectors
+
+
 def database_stats(path: Path) -> dict[str, object]:
     connection = _connect(path, readonly=True)
     try:

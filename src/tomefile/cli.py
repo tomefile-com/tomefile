@@ -438,12 +438,9 @@ def remove(
     sign: Path | None = typer.Option(None, "--sign", exists=True, dir_okay=False),
     signer: str | None = typer.Option(None, "--signer"),
     debug: bool = typer.Option(False, "--debug"),
-    batch_size: int = typer.Option(0, "--batch-size"),
-    gpu_layers: int | None = typer.Option(None, "--gpu-layers", "-ngl"),
-    threads: int | None = typer.Option(None, "--threads", "-t"),
 ) -> None:
     """Remove one indexed document from a .tome and bump the revision."""
-    _change_knowledge("remove", file, document, output, sign, signer, key, debug, batch_size, gpu_layers, threads)
+    _change_knowledge("remove", file, document, output, sign, signer, key, debug)
 
 
 def _change_knowledge(
@@ -463,19 +460,19 @@ def _change_knowledge(
 
     embed_server: LlamaServer | None = None
     try:
-        prepared = prepare(
-            file,
-            cache_root=_cache_root(),
-            config_root=_config_root(),
-            require_signature=False,
-            llm=None,
-            require_chat=False,
-            key=None if key is None else load_key(key),
-        )
-        embed_server = LlamaServer(prepared.embed_path, embeddings=True, ngl=gpu_layers, threads=threads)
-        embed_server.start()
-        worker = _ServerEmbedder(embed_server)
         if action == "add":
+            prepared = prepare(
+                file,
+                cache_root=_cache_root(),
+                config_root=_config_root(),
+                require_signature=False,
+                llm=None,
+                require_chat=False,
+                key=None if key is None else load_key(key),
+            )
+            embed_server = LlamaServer(prepared.embed_path, embeddings=True, ngl=gpu_layers, threads=threads)
+            embed_server.start()
+            worker = _ServerEmbedder(embed_server)
             assert isinstance(target, Path)
             revision = add_knowledge(
                 file,
@@ -494,13 +491,11 @@ def _change_knowledge(
                 file,
                 str(target),
                 output,
-                embed=worker,
                 sign_key=sign,
                 signer=signer,
                 config_root=_config_root(),
                 key=None if key is None else load_key(key),
                 trace=debug,
-                batch_size=batch_size,
             )
     except TomeError as exc:
         _fail(exc)
