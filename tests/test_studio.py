@@ -6,7 +6,7 @@ from typer.testing import CliRunner
 from tomefile.cli import app
 from tomefile.models import cache_model_file
 from tomefile.studio import create_studio_app
-from tests.support import build_sample
+from tests.support import build_sample, plain_cli
 
 
 def _client(tmp_path: Path) -> TestClient:
@@ -90,4 +90,4 @@ def test_studio_browse_accepts_a_file_path(tmp_path: Path) -> None:
 def test_studio_help_lists_port() -> None:
     result = CliRunner().invoke(app, ["studio", "--help"])
     assert result.exit_code == 0
-    assert "--port" in result.stdout
+    assert "--port" in plain_cli(result.stdout)

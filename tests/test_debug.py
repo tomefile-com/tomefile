@@ -7,7 +7,7 @@ from tomefile.build import build_tome
 from tomefile.cli import app
 from tomefile.gateway import create_app
 from tomefile.opening import prepare
-from tests.support import build_sample, fake_embed
+from tests.support import build_sample, fake_embed, plain_cli
 
 
 def test_cli_help_lists_debug() -> None:
@@ -15,7 +15,7 @@ def test_cli_help_lists_debug() -> None:
     for command in ("build", "serve", "add", "remove"):
         result = runner.invoke(app, [command, "--help"])
         assert result.exit_code == 0
-        assert "--debug" in result.stdout
+        assert "--debug" in plain_cli(result.stdout)
 
 
 def test_build_debug_prints_chunks(tmp_path: Path, capsys) -> None:

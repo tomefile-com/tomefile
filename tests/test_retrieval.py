@@ -13,7 +13,7 @@ from tomefile.gateway import create_app
 from tomefile.manifest import parse_manifest
 from tomefile.opening import prepare
 from tomefile.pack import pack_tome
-from tests.support import build_sample, fake_embed
+from tests.support import build_sample, fake_embed, plain_cli
 
 
 def test_build_stores_top_k_and_prefixes(tmp_path: Path) -> None:
@@ -279,22 +279,24 @@ def test_pack_in_place_makes_a_self_contained_tome(tmp_path: Path) -> None:
 def test_cli_build_help_lists_retrieval_flags() -> None:
     result = CliRunner().invoke(app, ["build", "--help"])
     assert result.exit_code == 0
-    assert "--top-k" in result.stdout
-    assert "--query-prefix" in result.stdout
-    assert "--passage-prefix" in result.stdout
-    assert "--chunk-size" in result.stdout
-    assert "--chunk-overlap" in result.stdout
-    assert "--llm" in result.stdout
-    assert "--reranker" in result.stdout
-    assert "--system-prompt" in result.stdout
+    help_text = plain_cli(result.stdout)
+    assert "--top-k" in help_text
+    assert "--query-prefix" in help_text
+    assert "--passage-prefix" in help_text
+    assert "--chunk-size" in help_text
+    assert "--chunk-overlap" in help_text
+    assert "--llm" in help_text
+    assert "--reranker" in help_text
+    assert "--system-prompt" in help_text
     serve = CliRunner().invoke(app, ["serve", "--help"])
     assert serve.exit_code == 0
-    assert "--top-k" in serve.stdout
-    assert "--query-prefix" in serve.stdout
-    assert "--reranker" in serve.stdout
-    assert "--system-prompt" in serve.stdout
-    assert "--port" in serve.stdout
-    assert "--no-ui" in serve.stdout
+    serve_help = plain_cli(serve.stdout)
+    assert "--top-k" in serve_help
+    assert "--query-prefix" in serve_help
+    assert "--reranker" in serve_help
+    assert "--system-prompt" in serve_help
+    assert "--port" in serve_help
+    assert "--no-ui" in serve_help
 
 
 def test_cli_serve_rejects_system_prompt_without_placeholders(tmp_path: Path) -> None:

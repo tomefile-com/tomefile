@@ -5,6 +5,7 @@ from typer.testing import CliRunner
 from tomefile.cli import app
 from tomefile.errors import TomeError
 from tomefile.llama import _install_runtime, doctor, find_llama, install_llama, llama_env
+from tests.support import plain_cli
 
 
 def test_find_llama_prefers_llama_server(tmp_path: Path, monkeypatch) -> None:
@@ -63,8 +64,8 @@ def test_cli_doctor_and_install_llama_help() -> None:
     install_help = runner.invoke(app, ["install-llama", "--help"])
     assert doctor_help.exit_code == 0
     assert install_help.exit_code == 0
-    assert "--cuda" in install_help.stdout
-    assert "--force" in install_help.stdout
+    assert "--cuda" in plain_cli(install_help.stdout)
+    assert "--force" in plain_cli(install_help.stdout)
 
 
 def test_install_llama_stops_when_build_tools_are_missing(tmp_path: Path, monkeypatch) -> None:

@@ -2,12 +2,19 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import re
 from pathlib import Path
+
+_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*m")
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat, PublicFormat
 
 from tomefile.build import build_tome
+
+
+def plain_cli(text: str) -> str:
+    return _ANSI_ESCAPE_RE.sub("", text)
 
 
 def fake_embed(text: str) -> list[float]:
