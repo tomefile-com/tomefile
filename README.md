@@ -60,6 +60,7 @@ tomefile inspect handbook.tome
 tomefile studio
 tomefile add handbook.tome ./docs/new.md --output handbook.tome
 tomefile remove handbook.tome docs/new.md --output handbook.tome
+tomefile merge hr.tome docs.tome --id com.example.all --output all.tome
 ```
 
 `studio` opens a local builder and inspector at `http://localhost:8090/`.

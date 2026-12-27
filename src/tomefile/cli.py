@@ -523,6 +523,43 @@ def _change_knowledge(
 
 
 @app.command()
+def merge(
+    left: Path = typer.Argument(..., exists=True, dir_okay=False),
+    right: Path = typer.Argument(..., exists=True, dir_okay=False),
+    package_id: str = typer.Option(..., "--id"),
+    output: Path = typer.Option(..., "--output"),
+    name: str | None = typer.Option(None, "--name"),
+    prefix_left: str = typer.Option("", "--prefix-left"),
+    prefix_right: str = typer.Option("", "--prefix-right"),
+    key: Path | None = typer.Option(None, "--key", exists=True, dir_okay=False),
+    sign: Path | None = typer.Option(None, "--sign", exists=True, dir_okay=False),
+    signer: str | None = typer.Option(None, "--signer"),
+) -> None:
+    """Merge two .tome files that share the same embedder."""
+    from tomefile.merge import merge_tomes
+
+    try:
+        merge_tomes(
+            left,
+            right,
+            output,
+            package_id=package_id,
+            name=name,
+            prefix_left=prefix_left,
+            prefix_right=prefix_right,
+            key=None if key is None else load_key(key),
+            sign_key=sign,
+            signer=signer,
+            config_root=_config_root(),
+        )
+    except TomeError as exc:
+        _fail(exc)
+    except Exception as exc:
+        _fail(exc)
+    typer.echo(str(output))
+
+
+@app.command()
 def inspect(
     file: Path = typer.Argument(..., exists=True, dir_okay=False),
     chunks: bool = typer.Option(False, "--chunks"),
