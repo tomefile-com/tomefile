@@ -8,7 +8,15 @@ from typing import Any
 from tomefile.errors import tome_error
 
 SCHEMA_VERSION = "1"
-DEFAULT_PROMPT = "Answer using the context: {context}\n\nQuestion: {query}"
+OLD_DEFAULT_PROMPT = "Answer using the context: {context}\n\nQuestion: {query}"
+DEFAULT_PROMPT = (
+    "Use only the context. Answer the question directly. "
+    "If the answer is not in the context, say that the documents do not contain this information. "
+    "If sources disagree, prefer the newer added date.\n\n"
+    "Context:\n{context}\n\n"
+    "Question: {query}"
+)
+EMPTY_PROMPT = "Answer the question.\n\nQuestion: {query}"
 CHUNK_SIZE = 500
 CHUNK_OVERLAP = 0
 TOP_K = 3

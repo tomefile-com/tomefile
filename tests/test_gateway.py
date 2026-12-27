@@ -100,6 +100,7 @@ def test_custom_system_prompt_is_filled(tmp_path: Path) -> None:
     assert seen[0][0]["content"].startswith("Контекст:")
     assert "alpha knowledge about leave." in seen[0][0]["content"]
     assert "Питай: alpha knowledge about leave." in seen[0][0]["content"]
+    assert "added " in seen[0][0]["content"]
 
 
 def test_ui_and_status_are_served(tmp_path: Path) -> None:

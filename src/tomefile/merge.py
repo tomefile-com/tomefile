@@ -54,7 +54,7 @@ def merge_tomes(
     next_id = 1
     for rows, members in ((left_rows, left_members), (right_rows, right_members)):
         stored = _vectors(members)
-        for chunk_id, source, start, end, text in rows:
+        for chunk_id, source, start, end, text, added in rows:
             vector = stored.get(chunk_id)
             if vector is None:
                 raise tome_error(
@@ -70,7 +70,7 @@ def merge_tomes(
                     f"vectors of length {left_manifest.dimensions}",
                     "both files must use the same embedder",
                 )
-            chunks.append(Chunk(next_id, text, source, start, end))
+            chunks.append(Chunk(next_id, text, source, start, end, added))
             vectors.append(vector)
             next_id += 1
     chat, chat_license, chat_member = _pick_model(
@@ -232,7 +232,7 @@ def _require_same_embedder(left: Manifest, right: Manifest) -> None:
             )
 
 
-def _chunks(members: dict[str, MemberData]) -> list[tuple[int, str, int, int, str]]:
+def _chunks(members: dict[str, MemberData]) -> list[tuple[int, str, int, int, str, str]]:
     with tempfile.TemporaryDirectory() as temporary:
         db_path = Path(temporary) / "vectors.db"
         db_path.write_bytes(_database_bytes(members))
@@ -259,19 +259,22 @@ def _database_bytes(members: dict[str, MemberData]) -> bytes:
 
 
 def _prefixed(
-    rows: list[tuple[int, str, int, int, str]], prefix: str
-) -> list[tuple[int, str, int, int, str]]:
+    rows: list[tuple[int, str, int, int, str, str]], prefix: str
+) -> list[tuple[int, str, int, int, str, str]]:
     cleaned = prefix.strip().lstrip("/")
     if cleaned and not cleaned.endswith("/"):
         cleaned += "/"
     if not cleaned:
         return rows
-    return [(chunk_id, cleaned + source, start, end, text) for chunk_id, source, start, end, text in rows]
+    return [
+        (chunk_id, cleaned + source, start, end, text, added)
+        for chunk_id, source, start, end, text, added in rows
+    ]
 
 
 def _require_unique_sources(
-    left: list[tuple[int, str, int, int, str]],
-    right: list[tuple[int, str, int, int, str]],
+    left: list[tuple[int, str, int, int, str, str]],
+    right: list[tuple[int, str, int, int, str, str]],
 ) -> None:
     left_sources = {row[1] for row in left}
     right_sources = {row[1] for row in right}

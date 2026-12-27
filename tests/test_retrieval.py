@@ -302,6 +302,8 @@ def test_cli_build_help_lists_retrieval_flags() -> None:
     assert "--max-tokens" in serve_help
     assert "--top-p" in serve_help
     assert "--sample-top-k" in serve_help
+    assert "--min-score" in serve_help
+    assert "--ctx-size" in serve_help
 
 
 def test_cli_serve_rejects_system_prompt_without_placeholders(tmp_path: Path) -> None:

@@ -629,6 +629,8 @@ def serve(
     repeat_penalty: float | None = typer.Option(None, "--repeat-penalty"),
     presence_penalty: float | None = typer.Option(None, "--presence-penalty"),
     frequency_penalty: float | None = typer.Option(None, "--frequency-penalty"),
+    min_score: float | None = typer.Option(None, "--min-score"),
+    ctx_size: int | None = typer.Option(None, "--ctx-size"),
     ui: bool = typer.Option(True, "--ui/--no-ui"),
     debug: bool = typer.Option(False, "--debug"),
 ) -> None:
@@ -717,17 +719,32 @@ def serve(
             rerank_server.start()
             rerank_fn = rerank_server.rerank_documents
         assert prepared.chat_path is not None
+        from tomefile.prompting import DEFAULT_CTX_SIZE, DEFAULT_MIN_SCORE
+
+        chat_ctx = DEFAULT_CTX_SIZE if ctx_size is None else ctx_size
+        if chat_ctx < 512:
+            raise tome_error(
+                "serve the .tome",
+                "--ctx-size must be an integer >= 512",
+                "--ctx-size 512 or higher",
+                "the chat worker needs room for the prompt and the answer",
+            )
         chat_server = LlamaServer(
             prepared.chat_path,
             embeddings=False,
             ngl=gpu_layers,
             threads=threads,
+            ctx_size=chat_ctx,
         )
         chat_server.start()
         upstream = HttpUpstream(
             f"{chat_server.base_url}/v1/chat/completions",
             prepared.manifest.name,
+            server=chat_server,
         )
+        score_floor = min_score
+        if score_floor is None and rerank_fn is not None:
+            score_floor = DEFAULT_MIN_SCORE
         if graph:
             from tomefile.database import has_graph
 
@@ -772,6 +789,8 @@ def serve(
             trace=debug,
             ui=ui,
             sampling=sampling,
+            min_score=score_floor,
+            ctx_size=chat_ctx,
         )
         bind = choose_port(port)
     except TomeError as exc:

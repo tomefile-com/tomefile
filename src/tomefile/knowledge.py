@@ -14,7 +14,7 @@ from tomefile.archive import (
     verify_hashes,
     write_archive,
 )
-from tomefile.chunking import Chunk, chunk_documents, discover_documents
+from tomefile.chunking import Chunk, archive_day, chunk_documents, discover_documents
 from tomefile.database import create_database, graph_row_count, list_chunk_vectors, list_chunks
 from tomefile.errors import tome_error
 from tomefile.manifest import Manifest, default_signer, parse_manifest
@@ -176,7 +176,7 @@ def _database_bytes(members: dict[str, MemberData]) -> bytes:
     return database
 
 
-def _rows(members: dict[str, MemberData]) -> list[tuple[int, str, int, int, str]]:
+def _rows(members: dict[str, MemberData]) -> list[tuple[int, str, int, int, str, str]]:
     with tempfile.TemporaryDirectory() as temporary:
         db_path = Path(temporary) / "vectors.db"
         db_path.write_bytes(_database_bytes(members))
@@ -203,7 +203,7 @@ def _had_graph_rows(members: dict[str, MemberData]) -> bool:
 def _rewrite(
     members: dict[str, MemberData],
     manifest: Manifest,
-    kept: list[tuple[int, str, int, int, str]],
+    kept: list[tuple[int, str, int, int, str, str]],
     incoming: list[tuple[str, str]],
     output: Path,
     *,
@@ -226,7 +226,7 @@ def _rewrite(
     chunks: list[Chunk] = []
     vectors: list[list[float]] = []
     next_id = 1
-    for chunk_id, source, start, end, text in kept:
+    for chunk_id, source, start, end, text, added in kept:
         vector = stored.get(chunk_id)
         if vector is None:
             raise tome_error(
@@ -235,10 +235,15 @@ def _rewrite(
                 "one vector for every kept chunk",
                 "unchanged chunks keep the vectors already in the file",
             )
-        chunks.append(Chunk(next_id, text, source, start, end))
+        chunks.append(Chunk(next_id, text, source, start, end, added))
         vectors.append(vector)
         next_id += 1
-    new_chunks = chunk_documents(incoming, manifest.chunk_size, manifest.chunk_overlap)
+    new_chunks = chunk_documents(
+        incoming,
+        manifest.chunk_size,
+        manifest.chunk_overlap,
+        added=archive_day(),
+    )
     revision = manifest.revision + 1
     if trace:
         from tomefile.debug import indexed_chunks, knowledge_change
@@ -265,7 +270,7 @@ def _rewrite(
             task=task,
         )
         for chunk, vector in zip(new_chunks, new_vectors):
-            chunks.append(Chunk(next_id, chunk.text, chunk.source, chunk.start, chunk.end))
+            chunks.append(Chunk(next_id, chunk.text, chunk.source, chunk.start, chunk.end, chunk.added))
             vectors.append(vector)
             next_id += 1
     updated = Manifest(

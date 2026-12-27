@@ -86,7 +86,8 @@ def test_inspect_chunks_prints_stored_text(tmp_path: Path) -> None:
     detailed = inspect_archive(tome, chunks=True)
     assert "endchunk:" not in plain
     assert text not in plain
-    assert f"chunk: 1 source=handbook.txt start=0 end=29\n{text}\nendchunk: 1" in detailed
+    assert "chunk: 1 source=handbook.txt start=0 end=29 added=" in detailed
+    assert f"{text}\nendchunk: 1" in detailed
 
 
 def test_inspect_names_the_signer(tmp_path: Path) -> None:

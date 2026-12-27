@@ -6,7 +6,7 @@ from pathlib import Path
 
 from tomefile import __version__
 from tomefile.archive import CHECKSUMS, SIGNATURE, checksum_document, scan_archive, write_archive
-from tomefile.chunking import Chunk, chunk_documents, discover_documents
+from tomefile.chunking import Chunk, archive_day, chunk_documents, discover_documents
 from tomefile.database import create_database
 from tomefile.errors import tome_error
 from tomefile.hashing import sha256_file
@@ -150,7 +150,7 @@ def build_tome(
             "overlap equal to the window would never advance",
         )
     documents = discover_documents(input_dir)
-    chunks = chunk_documents(documents, chunk_size, chunk_overlap)
+    chunks = chunk_documents(documents, chunk_size, chunk_overlap, added=archive_day())
     if trace:
         from tomefile.debug import build_start, indexed_chunks
 

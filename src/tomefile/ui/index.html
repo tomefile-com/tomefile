@@ -17,8 +17,8 @@
     }
     * { box-sizing: border-box; }
     html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 15px/1.5 "Iowan Old Style", "Palatino Linotype", Palatino, serif; }
-    body { display: grid; grid-template-columns: 260px 1fr; }
-    aside { border-right: 1px solid var(--line); padding: 22px 18px; background: var(--panel); }
+    body { display: grid; grid-template-columns: 280px 1fr; }
+    aside { border-right: 1px solid var(--line); padding: 22px 18px; background: var(--panel); overflow: auto; }
     aside h1 { margin: 0 0 4px; font-size: 20px; font-weight: 600; }
     aside p { margin: 0 0 18px; color: var(--muted); font-size: 13px; }
     .meta { display: grid; gap: 10px; }
@@ -35,6 +35,9 @@
     .msg.assistant .bubble { background: var(--bot); border: 1px solid var(--line); }
     .bubble { padding: 12px 14px; border-radius: 14px; white-space: pre-wrap; }
     .bubble.md { white-space: normal; }
+    .bubble.pending { color: var(--muted); font-style: italic; }
+    .dots::after { content: ""; animation: dots 1.2s steps(4, end) infinite; }
+    @keyframes dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
     .bubble.md p { margin: 0 0 0.7em; }
     .bubble.md p:last-child { margin-bottom: 0; }
     .bubble.md h1, .bubble.md h2, .bubble.md h3 { margin: 0.2em 0 0.4em; font-size: 1.05em; }
@@ -89,7 +92,7 @@
   <main>
     <div id="log"></div>
     <form id="form">
-      <textarea id="input" placeholder="Ask the file…" rows="2"></textarea>
+      <textarea id="input" placeholder="Ask the file…  Enter to send, Shift+Enter for a new line" rows="2"></textarea>
       <button id="send" type="submit">Send</button>
     </form>
   </main>
@@ -149,12 +152,17 @@
       wrap.className = "msg " + role;
       const bubble = document.createElement("div");
       bubble.className = "bubble" + (role === "assistant" ? " md" : "");
-      if (role === "assistant") bubble.innerHTML = renderMarkdown(text);
+      if (role === "assistant") bubble.innerHTML = text ? renderMarkdown(text) : "";
       else bubble.textContent = text;
       wrap.appendChild(bubble);
       log.appendChild(wrap);
       log.scrollTop = log.scrollHeight;
       return wrap;
+    }
+
+    function setPending(bubble, text) {
+      bubble.className = "bubble pending";
+      bubble.innerHTML = text + '<span class="dots"></span>';
     }
 
     function showMeta(wrap, tome) {
@@ -170,7 +178,6 @@
       wrap.appendChild(line);
       if (tome.sources && tome.sources.length) {
         const box = document.createElement("details");
-        box.open = true;
         const summary = document.createElement("summary");
         summary.textContent = "Sources";
         box.appendChild(summary);
@@ -178,7 +185,7 @@
           const chunk = document.createElement("div");
           chunk.className = "chunk";
           const label = document.createElement("b");
-          label.textContent = source.source + "  " + source.start + "–" + source.end;
+          label.textContent = source.source + "  " + source.start + "–" + source.end + (source.added ? "  ·  added " + source.added : "");
           const text = document.createElement("div");
           text.textContent = source.text || "";
           chunk.appendChild(label);
@@ -225,7 +232,9 @@
       history.push({ role: "user", content: text });
       const wrap = addMessage("assistant", "");
       const bubble = wrap.querySelector(".bubble");
+      setPending(bubble, "Looking through the file");
       send.disabled = true;
+      input.disabled = true;
       try {
         const response = await fetch("/v1/chat/completions", {
           method: "POST",
@@ -234,6 +243,7 @@
         });
         if (!response.ok) {
           const err = await response.json();
+          bubble.className = "bubble md";
           bubble.textContent = (err.error && err.error.message) || "Request failed";
           return;
         }
@@ -242,6 +252,7 @@
         let buffer = "";
         let answer = "";
         let tome = null;
+        let writing = false;
         while (true) {
           const { value, done } = await reader.read();
           if (done) break;
@@ -255,24 +266,34 @@
             if (data === "[DONE]") continue;
             const payload = JSON.parse(data);
             if (payload.error) {
+              bubble.className = "bubble md";
               bubble.textContent = payload.error.message;
               return;
             }
+            if (!writing && payload.tomefile) setPending(bubble, "Writing");
             const delta = payload.choices && payload.choices[0] && payload.choices[0].delta;
             if (delta && delta.content) {
+              writing = true;
               answer += delta.content;
+              bubble.className = "bubble md";
               bubble.innerHTML = renderMarkdown(answer);
               log.scrollTop = log.scrollHeight;
             }
             if (payload.tomefile) tome = payload.tomefile;
           }
         }
+        if (!answer) {
+          bubble.className = "bubble md";
+          bubble.textContent = "No answer returned.";
+        }
         history.push({ role: "assistant", content: answer });
         showMeta(wrap, tome);
       } catch (err) {
+        bubble.className = "bubble md";
         bubble.textContent = String(err);
       } finally {
         send.disabled = false;
+        input.disabled = false;
         input.focus();
       }
     });

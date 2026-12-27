@@ -5,6 +5,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -38,15 +39,18 @@ class LlamaServer:
         ngl: int | None = None,
         threads: int | None = None,
         rerank: bool = False,
+        ctx_size: int | None = None,
     ) -> None:
         self.model = model
         self.embeddings = embeddings
         self.rerank = rerank
         self.ngl = ngl
         self.threads = threads
+        self.ctx_size = ctx_size
         self.port = 0
         self._process: subprocess.Popen[bytes] | None = None
         self._log: Path | None = None
+        self._lock = threading.Lock()
 
     @property
     def base_url(self) -> str:
@@ -67,6 +71,8 @@ class LlamaServer:
             command.extend(["--embeddings", "-c", "2048"])
         elif self.rerank:
             command.extend(["--reranking", "-c", "2048"])
+        elif self.ctx_size is not None:
+            command.extend(["-c", str(self.ctx_size)])
         if self.ngl is not None:
             command.extend(["-ngl", str(self.ngl)])
         if self.threads is not None:
@@ -99,13 +105,26 @@ class LlamaServer:
             self._log.unlink(missing_ok=True)
             self._log = None
 
+    def alive(self) -> bool:
+        return self._process is not None and self._process.poll() is None
+
+    def ensure(self) -> None:
+        with self._lock:
+            if self.alive():
+                return
+            self.stop()
+            self.start()
+
     def embed(self, text: str) -> list[float]:
+        self.ensure()
         return embed_query(self.base_url, text)
 
     def embed_many(self, texts: list[str]) -> list[list[float]]:
+        self.ensure()
         return embed_batch(self.base_url, texts)
 
     def rerank_documents(self, query: str, documents: list[str], top_n: int) -> list[tuple[int, float | None]]:
+        self.ensure()
         return rerank_query(self.base_url, query, documents, top_n)
 
 
@@ -246,11 +265,23 @@ def _rerank_hit(row: object) -> tuple[int, float | None]:
 
 
 class HttpUpstream:
-    def __init__(self, url: str, model: str) -> None:
+    def __init__(self, url: str, model: str, server: LlamaServer | None = None) -> None:
         self.url = url
         self.model = model
+        self.server = server
 
     def complete(self, messages: list[dict[str, str]], sampling: dict[str, int | float] | None = None) -> str:
+        try:
+            return self._complete(messages, sampling)
+        except UpstreamError:
+            if self.server is None:
+                raise
+            self.server.ensure()
+            self.url = f"{self.server.base_url}/v1/chat/completions"
+            return self._complete(messages, sampling)
+
+    def _complete(self, messages: list[dict[str, str]], sampling: dict[str, int | float] | None) -> str:
+        self._ready()
         try:
             response = httpx.post(
                 self.url,
@@ -284,6 +315,17 @@ class HttpUpstream:
 
     def stream(self, messages: list[dict[str, str]], sampling: dict[str, int | float] | None = None) -> Iterator[str]:
         try:
+            yield from self._stream(messages, sampling)
+        except UpstreamError:
+            if self.server is None:
+                raise
+            self.server.ensure()
+            self.url = f"{self.server.base_url}/v1/chat/completions"
+            yield from self._stream(messages, sampling)
+
+    def _stream(self, messages: list[dict[str, str]], sampling: dict[str, int | float] | None) -> Iterator[str]:
+        self._ready()
+        try:
             with httpx.stream(
                 "POST",
                 self.url,
@@ -311,6 +353,12 @@ class HttpUpstream:
             "the chat worker to accept the request",
             "the retrieved chunks cannot be turned into an answer",
         ) from exc
+
+    def _ready(self) -> None:
+        if self.server is None:
+            return
+        self.server.ensure()
+        self.url = f"{self.server.base_url}/v1/chat/completions"
 
     def _payload(
         self,

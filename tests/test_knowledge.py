@@ -68,10 +68,13 @@ def test_empty_tome_answers_without_retrieval(tmp_path: Path) -> None:
     def embed(_text: str) -> list[float]:
         raise AssertionError("empty knowledge must not embed the query")
 
-    def complete(messages: list[dict[str, str]], temperature: float | None) -> str:
+    seen: list[list[dict[str, str]]] = []
+
+    def complete(messages: list[dict[str, str]], sampling: dict) -> str:
+        seen.append(messages)
         return "base model"
 
-    def stream(messages: list[dict[str, str]], temperature: float | None):
+    def stream(messages: list[dict[str, str]], sampling: dict):
         yield "base model"
 
     client = TestClient(create_app(prepared.manifest, prepared.db_path, embed, complete, stream))
@@ -84,6 +87,8 @@ def test_empty_tome_answers_without_retrieval(tmp_path: Path) -> None:
     assert body["choices"][0]["message"]["content"] == "base model"
     assert body["tomefile"]["rag"] is False
     assert body["tomefile"]["sources"] == []
+    assert seen[0][0]["content"].startswith("Answer the question.")
+    assert "Context:" not in seen[0][0]["content"]
 
 
 def test_add_warns_only_when_graph_rows_exist(tmp_path: Path, capsys) -> None:

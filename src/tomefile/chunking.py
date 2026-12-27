@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 from tomefile.errors import tome_error
@@ -22,6 +23,11 @@ class Chunk:
     source: str
     start: int
     end: int
+    added: str = ""
+
+
+def archive_day() -> str:
+    return datetime.now(timezone.utc).date().isoformat()
 
 
 def discover_documents(input_dir: Path) -> list[tuple[str, str]]:
@@ -84,12 +90,18 @@ def chunk_text(text: str, size: int, overlap: int = 0) -> list[tuple[int, int, s
     return pieces
 
 
-def chunk_documents(documents: list[tuple[str, str]], size: int, overlap: int = 0) -> list[Chunk]:
+def chunk_documents(
+    documents: list[tuple[str, str]],
+    size: int,
+    overlap: int = 0,
+    added: str = "",
+) -> list[Chunk]:
     chunks: list[Chunk] = []
     next_id = 1
+    stamp = added or archive_day()
     for source, text in documents:
         for start, end, piece in chunk_document(text, size, overlap):
-            chunks.append(Chunk(next_id, piece, source, start, end))
+            chunks.append(Chunk(next_id, piece, source, start, end, stamp))
             next_id += 1
     return chunks
 

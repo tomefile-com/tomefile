@@ -13,6 +13,15 @@ from tomefile import debug
 from tomefile.database import chunk_count, expand_graph, retrieve
 from tomefile.errors import BadRequest, TomeError, UpstreamError, bad_request, upstream_error
 from tomefile.manifest import Manifest
+from tomefile.prompting import (
+    DEFAULT_CTX_SIZE,
+    DEFAULT_MIN_SCORE,
+    active_prompt,
+    format_context,
+    keep_relevant,
+    retrieval_query,
+    trim_messages,
+)
 from tomefile.sampling import parse_sampling
 
 RerankFn = Callable[[str, list[str], int], list[int] | list[tuple[int, float | None]]]
@@ -32,10 +41,22 @@ def create_app(
     trace: bool = False,
     ui: bool = True,
     sampling: Sampling | None = None,
+    min_score: float | None = None,
+    ctx_size: int = DEFAULT_CTX_SIZE,
 ) -> FastAPI:
     app = FastAPI()
     defaults = dict(sampling or {})
-    status = _status(manifest, db_path, rerank is not None, use_graph, use_hybrid, defaults)
+    score_floor = DEFAULT_MIN_SCORE if min_score is None and rerank is not None else min_score
+    status = _status(
+        manifest,
+        db_path,
+        rerank is not None,
+        use_graph,
+        use_hybrid,
+        defaults,
+        score_floor,
+        ctx_size,
+    )
 
     if ui:
         @app.get("/", response_class=HTMLResponse)
@@ -77,6 +98,7 @@ def create_app(
     @app.post("/v1/chat/completions", response_model=None)
     def chat(body: dict = Body()) -> JSONResponse | StreamingResponse:
         query = _last_user_text(body)
+        lookup = retrieval_query(body["messages"])
         sample = parse_sampling(body, defaults)
         stream = body.get("stream", False)
         if not isinstance(stream, bool):
@@ -86,14 +108,15 @@ def create_app(
             "stream true or false, or omit stream",
             "the gateway only supports those two response modes",
         )
-        started = debug.request_start(query, manifest.query_prefix + query) if trace else 0.0
+        started = debug.request_start(query, manifest.query_prefix + lookup) if trace else 0.0
         clock = time.monotonic()
         retrieve_ms = 0
         try:
             rows = []
             graph_used = False
-            if chunk_count(db_path) > 0:
-                vector = embed(manifest.query_prefix + query)
+            rag_on = chunk_count(db_path) > 0
+            if rag_on:
+                vector = embed(manifest.query_prefix + lookup)
                 fetch_k = manifest.retrieve_candidates if rerank is not None else manifest.retrieve_top_k
                 if fetch_k < manifest.retrieve_top_k:
                     fetch_k = manifest.retrieve_top_k
@@ -103,17 +126,22 @@ def create_app(
                     fetch_k,
                     use_graph=False,
                     use_hybrid=use_hybrid,
-                    query=query,
+                    query=lookup,
                 )
                 if trace:
                     debug.vector_hits(rows)
                     if use_hybrid:
-                        debug.keyword_hits(db_path, query, fetch_k)
+                        debug.keyword_hits(db_path, lookup, fetch_k)
                 if rerank is not None and rows:
-                    ranked = _rerank_hits(rerank, query, [str(row["text"]) for row in rows], len(rows))
+                    ranked = _rerank_hits(rerank, lookup, [str(row["text"]) for row in rows], len(rows))
                     if trace:
                         debug.rerank_hits(rows, ranked, manifest.retrieve_top_k)
-                    rows = [rows[index] for index, _score in ranked[: manifest.retrieve_top_k]]
+                    rows = keep_relevant(
+                        rows,
+                        ranked,
+                        top_k=manifest.retrieve_top_k,
+                        min_score=score_floor,
+                    )
                 else:
                     rows = rows[: manifest.retrieve_top_k]
                 if use_graph:
@@ -136,9 +164,15 @@ def create_app(
             "the embedder, index, and optional reranker to return chunks",
             "the chat model cannot answer without retrieved context",
         ) from exc
-        context = "\n\n".join(str(row["text"]) for row in rows)
-        rendered = manifest.system_prompt.replace("{context}", context).replace("{query}", query)
-        messages = _outgoing_messages(rendered, body["messages"])
+        rag_on = chunk_count(db_path) > 0
+        context = format_context(rows)
+        prompt = active_prompt(manifest.system_prompt, rag_on=rag_on)
+        rendered = prompt.replace("{context}", context).replace("{query}", query)
+        messages = trim_messages(
+            _outgoing_messages(rendered, body["messages"]),
+            ctx_size=ctx_size,
+            reserve=int(sample.get("max_tokens") or 512),
+        )
         tome = _tome_object(manifest, rows, graph_used if use_graph else None, retrieve_ms, rerank is not None)
         completion_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
         if stream:
@@ -231,6 +265,7 @@ def _tome_object(
                 "start": row["start"],
                 "end": row["end"],
                 "text": row["text"],
+                "added": row.get("added") or "",
             }
             for row in rows
         ],
@@ -349,6 +384,8 @@ def _status(
     graph_on: bool,
     hybrid_on: bool,
     sampling: Sampling,
+    min_score: float | None,
+    ctx_size: int,
 ) -> dict[str, object]:
     chunks = chunk_count(db_path)
     return {
@@ -360,6 +397,8 @@ def _status(
         "graph": graph_on,
         "hybrid": hybrid_on,
         "sampling": sampling,
+        "min_score": min_score,
+        "ctx_size": ctx_size,
         "models": _models(manifest, rerank_on and chunks > 0),
     }
 

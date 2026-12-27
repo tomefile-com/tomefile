@@ -200,7 +200,10 @@
           </div>
           <div class="field wide">
             <span class="caption">System prompt <button type="button" class="hint" aria-label="About system prompt">i</button></span>
-            <textarea id="system_prompt">Answer using the context: {context}
+            <textarea id="system_prompt">Use only the context. Answer the question directly. If the answer is not in the context, say that the documents do not contain this information. If sources disagree, prefer the newer added date.
+
+Context:
+{context}
 
 Question: {query}</textarea>
             <span class="tip">Stored in the file and used by serve. Must contain both {context} and {query}.</span>

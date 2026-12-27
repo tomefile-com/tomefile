@@ -101,8 +101,15 @@ def inspect_archive_data(path: Path, *, chunks: bool = True, key: bytes | None =
                 for source, count, characters in sources
             ],
             "chunk_rows": [
-                {"id": chunk_id, "source": source, "start": start, "end": end, "text": text}
-                for chunk_id, source, start, end, text in opened["chunk_rows"]
+                {
+                    "id": chunk_id,
+                    "source": source,
+                    "start": start,
+                    "end": end,
+                    "text": text,
+                    "added": added,
+                }
+                for chunk_id, source, start, end, text, added in opened["chunk_rows"]
             ],
         }
     )
@@ -265,7 +272,7 @@ def _locked_report(
 
 def _stats(
     database: bytes, *, chunks: bool
-) -> tuple[dict[str, object], list[tuple[int, str, int, int, str]]]:
+) -> tuple[dict[str, object], list[tuple[int, str, int, int, str, str]]]:
     with tempfile.TemporaryDirectory() as temporary:
         db_path = Path(temporary) / "vectors.db"
         db_path.write_bytes(database)
@@ -334,8 +341,11 @@ def _report(
     if not chunk_rows:
         return report
     blocks = [report]
-    for chunk_id, source, start, end, text in chunk_rows:
-        blocks.append(f"chunk: {chunk_id} source={source} start={start} end={end}\n{text}\nendchunk: {chunk_id}")
+    for chunk_id, source, start, end, text, added in chunk_rows:
+        stamp = f" added={added}" if added else ""
+        blocks.append(
+            f"chunk: {chunk_id} source={source} start={start} end={end}{stamp}\n{text}\nendchunk: {chunk_id}"
+        )
     return "\n".join(blocks)
 
 
