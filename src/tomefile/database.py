@@ -58,7 +58,8 @@ def create_database(
               start  INTEGER NOT NULL,
               "end"  INTEGER NOT NULL,
               sha256 TEXT    NOT NULL,
-              added  TEXT    NOT NULL DEFAULT ''
+              added  TEXT    NOT NULL DEFAULT '',
+              meta   TEXT    NOT NULL DEFAULT ''
             )
             """
         )
@@ -68,7 +69,7 @@ def create_database(
             list(stored.items()),
         )
         connection.executemany(
-            'INSERT INTO chunks (id, text, source, start, "end", sha256, added) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            'INSERT INTO chunks (id, text, source, start, "end", sha256, added, meta) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
             [
                 (
                     chunk.id,
@@ -78,6 +79,7 @@ def create_database(
                     chunk.end,
                     sha256_text(chunk.text),
                     chunk.added,
+                    chunk.meta,
                 )
                 for chunk in chunks
             ],
@@ -121,17 +123,26 @@ def chunk_count(path: Path) -> int:
     return int(count)
 
 
-def list_chunks(path: Path) -> list[tuple[int, str, int, int, str, str]]:
+def list_chunks(path: Path) -> list[tuple[int, str, int, int, str, str, str]]:
     connection = _connect(path, readonly=True)
     try:
-        added = "added" if _has_added(connection) else "''"
+        added = "added" if _has_column(connection, "added") else "''"
+        meta = "meta" if _has_column(connection, "meta") else "''"
         rows = connection.execute(
-            f'SELECT id, source, start, "end", text, {added} FROM chunks ORDER BY id'
+            f'SELECT id, source, start, "end", text, {added}, {meta} FROM chunks ORDER BY id'
         ).fetchall()
     finally:
         connection.close()
     return [
-        (int(row[0]), str(row[1]), int(row[2]), int(row[3]), str(row[4]), str(row[5] or ""))
+        (
+            int(row[0]),
+            str(row[1]),
+            int(row[2]),
+            int(row[3]),
+            str(row[4]),
+            str(row[5] or ""),
+            str(row[6] or ""),
+        )
         for row in rows
     ]
 
@@ -276,10 +287,11 @@ def retrieve(
     use_graph: bool,
     use_hybrid: bool = False,
     query: str = "",
+    keyword_fields: tuple[str, ...] = ("text", "source", "meta"),
 ) -> tuple[list[dict[str, object]], bool]:
     rows = search(path, vector, k)
     if use_hybrid:
-        keyword = keyword_search(path, query, k)
+        keyword = keyword_search(path, query, k, fields=keyword_fields)
         if keyword:
             rows = fuse_rrf(rows, keyword, k)
     if not use_graph:
@@ -294,10 +306,11 @@ def expand_graph(path: Path, seed_ids: list[int], limit: int) -> list[dict[str, 
     marks = ",".join("?" * len(seed_ids))
     connection = _connect(path, readonly=True)
     try:
-        added = "c.added" if _has_added(connection) else "''"
+        added = "c.added" if _has_column(connection, "added") else "''"
+        meta = "c.meta" if _has_column(connection, "meta") else "''"
         rows = connection.execute(
             f"""
-            SELECT c.id, c.text, c.source, c.start, c."end", {added}
+            SELECT c.id, c.text, c.source, c.start, c."end", {added}, {meta}
             FROM graph_edges AS e
             JOIN graph_nodes AS src ON src.id = e.src_id
             JOIN graph_nodes AS dst ON dst.id = e.dst_id
@@ -323,6 +336,7 @@ def expand_graph(path: Path, seed_ids: list[int], limit: int) -> list[dict[str, 
             "start": row[3],
             "end": row[4],
             "added": str(row[5] or ""),
+            "meta": str(row[6] or ""),
         }
         for row in rows
     ]
@@ -339,16 +353,28 @@ def has_fts(path: Path) -> bool:
     return row is not None
 
 
-def keyword_search(path: Path, query: str, k: int) -> list[dict[str, object]]:
+def keyword_search(
+    path: Path,
+    query: str,
+    k: int,
+    fields: tuple[str, ...] = ("text", "source", "meta"),
+) -> list[dict[str, object]]:
     match = fts_query(query)
     if match is None or k < 1 or not has_fts(path):
         return []
     connection = _connect(path, readonly=True)
     try:
-        added = "c.added" if _has_added(connection) else "''"
+        available = _fts_columns(connection)
+        selected = tuple(field for field in fields if field in available)
+        if not selected:
+            return []
+        if set(selected) != available:
+            match = "{" + " ".join(selected) + "}: (" + match + ")"
+        added = "c.added" if _has_column(connection, "added") else "''"
+        meta = "c.meta" if _has_column(connection, "meta") else "''"
         rows = connection.execute(
             f"""
-            SELECT c.id, c.text, c.source, c.start, c."end", bm25(chunks_fts), {added}
+            SELECT c.id, c.text, c.source, c.start, c."end", bm25(chunks_fts), {added}, {meta}
             FROM chunks_fts
             JOIN chunks AS c ON c.id = chunks_fts.rowid
             WHERE chunks_fts MATCH ?
@@ -370,6 +396,7 @@ def keyword_search(path: Path, query: str, k: int) -> list[dict[str, object]]:
             "end": row[4],
             "distance": row[5],
             "added": str(row[6] or ""),
+            "meta": str(row[7] or ""),
         }
         for row in rows
     ]
@@ -415,10 +442,11 @@ def fts_query(text: str) -> str | None:
 def search(path: Path, vector: list[float], k: int) -> list[dict[str, object]]:
     connection = _connect(path, readonly=True)
     try:
-        added = "c.added" if _has_added(connection) else "''"
+        added = "c.added" if _has_column(connection, "added") else "''"
+        meta = "c.meta" if _has_column(connection, "meta") else "''"
         rows = connection.execute(
             f"""
-            SELECT c.id, c.text, c.source, c.start, c."end", v.distance, {added}
+            SELECT c.id, c.text, c.source, c.start, c."end", v.distance, {added}, {meta}
             FROM vec_chunks AS v
             JOIN chunks AS c ON c.id = v.rowid
             WHERE v.embedding MATCH ?
@@ -438,14 +466,19 @@ def search(path: Path, vector: list[float], k: int) -> list[dict[str, object]]:
             "end": row[4],
             "distance": row[5],
             "added": str(row[6] or ""),
+            "meta": str(row[7] or ""),
         }
         for row in rows
     ]
 
 
-def _has_added(connection: sqlite3.Connection) -> bool:
+def _has_column(connection: sqlite3.Connection, name: str) -> bool:
     columns = {str(row[1]) for row in connection.execute("PRAGMA table_info(chunks)")}
-    return "added" in columns
+    return name in columns
+
+
+def _fts_columns(connection: sqlite3.Connection) -> set[str]:
+    return {str(row[1]) for row in connection.execute("PRAGMA table_info(chunks_fts)")}
 
 
 def _connect(path: Path, *, readonly: bool) -> sqlite3.Connection:
@@ -473,6 +506,7 @@ def _create_fts(connection: sqlite3.Connection) -> None:
         CREATE VIRTUAL TABLE chunks_fts USING fts5(
           text,
           source,
+          meta,
           content='chunks',
           content_rowid='id',
           tokenize='unicode61'

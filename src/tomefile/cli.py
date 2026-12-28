@@ -624,6 +624,7 @@ def serve(
     require_signature: bool = typer.Option(False, "--require-signature"),
     graph: bool = typer.Option(False, "--graph"),
     hybrid: bool = typer.Option(True, "--hybrid/--no-hybrid"),
+    keyword_fields: str = typer.Option("text,source,meta", "--keyword-fields"),
     top_k: int | None = typer.Option(None, "--top-k"),
     query_prefix: str | None = typer.Option(None, "--query-prefix"),
     reranker: Path | None = typer.Option(None, "--reranker", exists=True, dir_okay=False),
@@ -654,6 +655,12 @@ def serve(
             require_system_prompt(system_prompt, "serve the .tome")
         except TomeError as exc:
             _fail(exc)
+    try:
+        from tomefile.metadata import parse_keyword_fields
+
+        search_fields = parse_keyword_fields(keyword_fields)
+    except TomeError as exc:
+        _fail(exc)
     embed_server: LlamaServer | None = None
     chat_server: LlamaServer | None = None
     rerank_server: LlamaServer | None = None
@@ -795,6 +802,7 @@ def serve(
             upstream.stream,
             use_graph=graph,
             use_hybrid=hybrid,
+            keyword_fields=search_fields,
             rerank=rerank_fn,
             trace=debug,
             ui=ui,

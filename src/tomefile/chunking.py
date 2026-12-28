@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from tomefile.errors import tome_error
+from tomefile.metadata import split_document
 
 TEXT_SUFFIXES = {".txt", ".md"}
 IMAGE_RE = re.compile(r'!\[([^\]]*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)')
@@ -24,14 +25,22 @@ class Chunk:
     start: int
     end: int
     added: str = ""
+    meta: str = ""
+
+
+@dataclass(frozen=True)
+class Document:
+    source: str
+    text: str
+    meta: str = ""
 
 
 def archive_day() -> str:
     return datetime.now(timezone.utc).date().isoformat()
 
 
-def discover_documents(input_dir: Path) -> list[tuple[str, str]]:
-    found: list[tuple[str, str]] = []
+def discover_documents(input_dir: Path) -> list[Document]:
+    found: list[Document] = []
     for path in input_dir.rglob("*"):
         if not path.is_file() or path.suffix.lower() not in TEXT_SUFFIXES:
             continue
@@ -45,8 +54,9 @@ def discover_documents(input_dir: Path) -> list[tuple[str, str]]:
                 "every .txt and .md file to be UTF-8 text",
                 "build indexes decoded text, not raw bytes",
             ) from exc
-        found.append((relative, text))
-    found.sort(key=lambda item: item[0].encode("utf-8"))
+        body, meta = split_document(path, text, task="read the input documents")
+        found.append(Document(relative, body, meta))
+    found.sort(key=lambda item: item.source.encode("utf-8"))
     return found
 
 
@@ -91,7 +101,7 @@ def chunk_text(text: str, size: int, overlap: int = 0) -> list[tuple[int, int, s
 
 
 def chunk_documents(
-    documents: list[tuple[str, str]],
+    documents: list[Document] | list[tuple[str, str]] | list[tuple[str, str, str]],
     size: int,
     overlap: int = 0,
     added: str = "",
@@ -99,11 +109,20 @@ def chunk_documents(
     chunks: list[Chunk] = []
     next_id = 1
     stamp = added or archive_day()
-    for source, text in documents:
+    for document in documents:
+        source, text, meta = _document_parts(document)
         for start, end, piece in chunk_document(text, size, overlap):
-            chunks.append(Chunk(next_id, piece, source, start, end, stamp))
+            chunks.append(Chunk(next_id, piece, source, start, end, stamp, meta))
             next_id += 1
     return chunks
+
+
+def _document_parts(document: Document | tuple[str, ...]) -> tuple[str, str, str]:
+    if isinstance(document, Document):
+        return document.source, document.text, document.meta
+    if len(document) == 2:
+        return document[0], document[1], ""
+    return document[0], document[1], document[2]
 
 
 def chunk_document(text: str, size: int, overlap: int = 0) -> list[tuple[int, int, str]]:

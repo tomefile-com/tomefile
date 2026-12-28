@@ -37,6 +37,7 @@ def create_app(
     *,
     use_graph: bool = False,
     use_hybrid: bool = False,
+    keyword_fields: tuple[str, ...] = ("text", "source", "meta"),
     rerank: RerankFn | None = None,
     trace: bool = False,
     ui: bool = True,
@@ -127,6 +128,7 @@ def create_app(
                     use_graph=False,
                     use_hybrid=use_hybrid,
                     query=lookup,
+                    keyword_fields=keyword_fields,
                 )
                 if trace:
                     debug.vector_hits(rows)
@@ -266,6 +268,7 @@ def _tome_object(
                 "end": row["end"],
                 "text": row["text"],
                 "added": row.get("added") or "",
+                "meta": row.get("meta") or "",
             }
             for row in rows
         ],

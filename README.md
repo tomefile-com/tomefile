@@ -83,6 +83,44 @@ tomefile merge hr.tome docs.tome --id com.example.all --output all.tome
 
 `studio` opens a local builder, merger, and inspector at [http://localhost:8090/](http://localhost:8090/).
 
+## Document metadata
+
+A plain `.md` or `.txt` file still builds. Metadata is optional.
+
+When a document needs a title, author, page, client, or version, put those fields in YAML front matter at the top of a `.md` file:
+
+```md
+---
+title: Pride and Prejudice
+author: Jane Austen
+page: 12
+---
+
+It is a truth universally acknowledged...
+```
+
+For `.txt`, or when the body should stay untouched, write a sidecar JSON file next to the document:
+
+```text
+docs/contract.txt
+docs/contract.txt.meta.json
+```
+
+```json
+{"title": "Supplier contract", "client": "Northstar", "version": "2026-11"}
+```
+
+`build` and `add` read those fields. They stay out of the chunk text and out of the embedding. `serve` prints them in the chunk header, and the API returns them in `tomefile.sources`. Hybrid search can find a chunk by title even when the passage itself does not repeat that title.
+
+```bash
+tomefile serve handbook.tome --keyword-fields text,source,meta
+tomefile serve handbook.tome --keyword-fields meta
+```
+
+`--keyword-fields` chooses where keyword search looks. The default is `text,source,meta`.
+
+Keys must start with a letter and use letters, digits, `_`, or `-`. Values are strings, numbers, or booleans. Front matter wins over a sidecar when both exist.
+
 <details>
 <summary>Build options</summary>
 
@@ -123,6 +161,8 @@ Serve opens a file that was already built. It starts the local chat and the Open
 tomefile serve handbook.tome --llm ./chat.gguf --port 8080 -ngl 99 -t 8
 tomefile serve handbook.tome --temperature 0
 tomefile serve handbook.tome --no-hybrid
+tomefile serve handbook.tome --keyword-fields text,source
+tomefile serve handbook.tome --keyword-fields meta
 tomefile serve handbook.tome --top-k 8 --min-score -8
 tomefile serve handbook.tome --require-signature --key company.key
 tomefile serve handbook.tome --no-ui
@@ -131,6 +171,8 @@ tomefile serve handbook.tome --no-ui
 `serve` listens on `localhost` only. The chat UI is at `/`. `--no-ui` turns the chat page off and leaves `/api/status` and `/v1` available. `-ngl` and `-t` go to every `llama-server` worker.
 
 Hybrid search is on by default when the file has a keyword index. It fuses vector search with keyword search for exact codes, names, and identifiers. Pass `--no-hybrid` to use vectors only.
+
+`--keyword-fields` chooses where keyword search looks. The default is `text,source,meta`. Use `text,source` to ignore metadata, or `meta` to search only document metadata such as a book title.
 
 `--temperature`, `--max-tokens`, and `--top-p` set chat sampling. The request can override them. `--min-score` drops weak reranker hits. It has no effect without a reranker. If every hit is below the floor, `serve` tells the model that the documents do not contain the answer. `--ctx-size` sets the chat context window.
 
@@ -258,6 +300,8 @@ An empty input directory writes a model-only `.tome`. `serve` starts only the ch
 
 `add` inserts or replaces documents. `remove` drops one indexed document. Both bump the package `revision`. Unchanged chunks keep their stored vectors. You do not rebuild the whole corpus unless you want to.
 
+`add` also reads front matter and sidecar metadata from the new files.
+
 </details>
 
 <details>
@@ -270,7 +314,7 @@ Not by default. Chunk text is readable from the file. `--key` encrypts the knowl
 <details>
 <summary>Why cite sources?</summary>
 
-The answer is only as good as the chunks that were retrieved. The chat UI and the API return the source path, character offsets, and the chunk text, so you can see where a fact came from.
+The answer is only as good as the chunks that were retrieved. The chat UI and the API return the source path, character offsets, the chunk text, and any document metadata, so you can see where a fact came from.
 
 </details>
 
@@ -278,6 +322,17 @@ The answer is only as good as the chunks that were retrieved. The chat UI and th
 <summary>What is hybrid search?</summary>
 
 Vector search finds nearby meaning. It can miss an exact code, EIK, IBAN, or door number. Hybrid search also runs keyword search and merges the two lists. It is on by default when the file has a keyword index. Pass `--no-hybrid` to use vectors only.
+
+`--keyword-fields` chooses the keyword fields: `text`, `source`, `meta`, or a comma-separated list. The default is `text,source,meta`.
+
+</details>
+
+<details>
+<summary>Do I need a special document format?</summary>
+
+No. UTF-8 `.md` and `.txt` files build as they are.
+
+Front matter and sidecar metadata are optional. Front matter is the usual Markdown header between `---` lines. Use it when the model should see a title, page, client, or other document fields that are not part of the passage itself.
 
 </details>
 

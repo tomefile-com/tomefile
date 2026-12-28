@@ -46,7 +46,7 @@ def create_studio_app(cache_root: Path, config_root: Path) -> FastAPI:
     @app.post("/api/docs")
     def docs(body: dict = Body()) -> dict[str, object]:
         folder = _existing_dir(body.get("path"), "read the document folder")
-        files = [name for name, _text in discover_documents(folder)]
+        files = [document.source for document in discover_documents(folder)]
         return {"path": str(folder), "files": files, "count": len(files)}
 
     @app.post("/api/inspect")

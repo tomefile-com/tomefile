@@ -29,6 +29,11 @@ def test_format_context_adds_source_and_date_without_changing_text() -> None:
     assert "ЕИК: 204817365" in text
 
 
+def test_format_context_keeps_plain_header_when_metadata_is_missing() -> None:
+    text = format_context([{"source": "leave.md", "text": "20 days"}])
+    assert text.startswith("[leave.md]")
+
+
 def test_active_prompt_uses_no_hits_when_retrieval_is_empty() -> None:
     assert active_prompt(DEFAULT_PROMPT, rag_on=True, has_hits=False) == NO_HITS_PROMPT
     assert active_prompt(DEFAULT_PROMPT, rag_on=False, has_hits=False) != NO_HITS_PROMPT

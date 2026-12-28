@@ -14,7 +14,8 @@ from tomefile.archive import (
     verify_hashes,
     write_archive,
 )
-from tomefile.chunking import Chunk, archive_day, chunk_documents, discover_documents
+from tomefile.chunking import Chunk, Document, archive_day, chunk_documents, discover_documents
+from tomefile.metadata import split_document
 from tomefile.database import create_database, graph_row_count, list_chunk_vectors, list_chunks
 from tomefile.errors import tome_error
 from tomefile.manifest import Manifest, default_signer, parse_manifest
@@ -43,7 +44,7 @@ def add_knowledge(
             "a UTF-8 .txt or .md file, or a directory that contains such files",
             "only those files can be indexed",
         )
-    kept = [row for row in _rows(members) if row[1] not in {name for name, _text in incoming}]
+    kept = [row for row in _rows(members) if row[1] not in {item.source for item in incoming}]
     return _rewrite(
         members,
         manifest,
@@ -135,7 +136,7 @@ def _open_tome(source: Path, config_root: Path, key: bytes | None) -> tuple[dict
     return members, manifest
 
 
-def _read_knowledge(path: Path) -> list[tuple[str, str]]:
+def _read_knowledge(path: Path) -> list[Document]:
     if path.is_file():
         if path.suffix.lower() not in {".txt", ".md"}:
             raise tome_error(
@@ -153,7 +154,8 @@ def _read_knowledge(path: Path) -> list[tuple[str, str]]:
                 "a UTF-8 text file",
                 "the index stores decoded text",
             ) from exc
-        return [(path.name, text)]
+        body, meta = split_document(path, text, task="add knowledge")
+        return [Document(path.name, body, meta)]
     if path.is_dir():
         return discover_documents(path)
     raise tome_error(
@@ -176,7 +178,7 @@ def _database_bytes(members: dict[str, MemberData]) -> bytes:
     return database
 
 
-def _rows(members: dict[str, MemberData]) -> list[tuple[int, str, int, int, str, str]]:
+def _rows(members: dict[str, MemberData]) -> list[tuple[int, str, int, int, str, str, str]]:
     with tempfile.TemporaryDirectory() as temporary:
         db_path = Path(temporary) / "vectors.db"
         db_path.write_bytes(_database_bytes(members))
@@ -204,7 +206,7 @@ def _rewrite(
     members: dict[str, MemberData],
     manifest: Manifest,
     kept: list[tuple[int, str, int, int, str, str]],
-    incoming: list[tuple[str, str]],
+    incoming: list[Document],
     output: Path,
     *,
     embed: Callable[[str], list[float]] | None,
@@ -226,7 +228,7 @@ def _rewrite(
     chunks: list[Chunk] = []
     vectors: list[list[float]] = []
     next_id = 1
-    for chunk_id, source, start, end, text, added in kept:
+    for chunk_id, source, start, end, text, added, meta in kept:
         vector = stored.get(chunk_id)
         if vector is None:
             raise tome_error(
@@ -235,7 +237,7 @@ def _rewrite(
                 "one vector for every kept chunk",
                 "unchanged chunks keep the vectors already in the file",
             )
-        chunks.append(Chunk(next_id, text, source, start, end, added))
+        chunks.append(Chunk(next_id, text, source, start, end, added, meta))
         vectors.append(vector)
         next_id += 1
     new_chunks = chunk_documents(
@@ -270,7 +272,7 @@ def _rewrite(
             task=task,
         )
         for chunk, vector in zip(new_chunks, new_vectors):
-            chunks.append(Chunk(next_id, chunk.text, chunk.source, chunk.start, chunk.end, chunk.added))
+            chunks.append(Chunk(next_id, chunk.text, chunk.source, chunk.start, chunk.end, chunk.added, chunk.meta))
             vectors.append(vector)
             next_id += 1
     updated = Manifest(

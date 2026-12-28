@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from tomefile.manifest import DEFAULT_PROMPT, EMPTY_PROMPT, NO_HITS_PROMPT, OLD_DEFAULT_PROMPT
+from tomefile.metadata import format_meta
 
 _UPGRADEABLE_PROMPTS = {
     OLD_DEFAULT_PROMPT,
@@ -42,6 +43,9 @@ def format_context(rows: list[dict[str, object]]) -> str:
     blocks: list[str] = []
     for row in rows:
         header = str(row["source"])
+        meta = format_meta(str(row.get("meta") or ""))
+        if meta:
+            header += f" | {meta}"
         added = str(row.get("added") or "")
         if added:
             header += f" | added {added}"
